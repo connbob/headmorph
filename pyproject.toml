@@ -1,8 +1,10 @@
 [project]
 name = "headmorph"
-version = "6.1.0"
+version = "0.6.1"
 description = "Turns photos or a phone scan into Half-Life 2 style heads for Garry's Mod and s&box"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.170.6",

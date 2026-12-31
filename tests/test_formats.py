@@ -72,5 +72,5 @@ def test_the_version_is_the_same_everywhere():
 
     root = Path(__file__).parent.parent
     version = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))["project"]["version"]
-    assert version.removesuffix(".0") == BUILD
+    assert version == BUILD
     assert f"headmorph-{version}.zip" in (root / "README.md").read_text("utf-8")

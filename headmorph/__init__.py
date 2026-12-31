@@ -1,6 +1,6 @@
 import os
 
-BUILD = "6.1"  # shown in the app; the same as in pyproject.toml
+BUILD = "0.6.1"  # shown in the app; the same as in pyproject.toml
 
 # NumPy reads this when it loads. Its default of one thread per core spends five times the CPU here
 # for no gain, because the matrices are small.

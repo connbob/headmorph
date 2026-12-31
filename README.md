@@ -18,7 +18,7 @@ your browser.
 
 You need 64-bit Windows and Garry's Mod installed through Steam.
 
-1. Get `headmorph-6.1.0.zip` from [Releases](https://github.com/connbob/headmorph/releases) (about 210 MB).
+1. Get `headmorph-0.6.1.zip` from [Releases](https://github.com/connbob/headmorph/releases) (about 210 MB).
 2. Extract the whole zip. It won't run from inside it.
 3. Double-click `headmorph.cmd`, choose who can connect, and press **Start**. The app opens in your browser.
 
@@ -158,10 +158,12 @@ Most tests need Garry's Mod installed and are skipped without it.
 `uv run tools/build_windows.py` builds the zip in `dist/`, on Windows, macOS or Linux. Add `--exe` for a single file that
 unpacks itself, which needs NSIS. The other scripts in `tools/` rebuild the files in `data/`.
 
-## Credits
+## Licence and credits
 
-headmorph uses the [ICT face model](https://github.com/USC-ICT/ICT-FaceKit),
-[MediaPipe](https://github.com/google-ai-edge/mediapipe) and [three.js](https://threejs.org). Licences are in
+headmorph is free to use, change and share under the [MIT licence](LICENSE).
+
+It uses the [ICT face model](https://github.com/USC-ICT/ICT-FaceKit),
+[MediaPipe](https://github.com/google-ai-edge/mediapipe) and [three.js](https://threejs.org). Their licences are in
 [THIRD_PARTY.md](THIRD_PARTY.md).
 
 This is a fan project. It isn't made or endorsed by Valve or Facepunch Studios. None of their models or textures are in
