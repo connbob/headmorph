@@ -1,0 +1,38 @@
+[project]
+name = "headmorph"
+version = "6.1.0"
+description = "Turns photos or a phone scan into Half-Life 2 style heads for Garry's Mod and s&box"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.170.6",
+    "mediapipe>=1.5.0",
+    "numpy>=2.6.0",
+    "opencv-contrib-python>=5.1.0.95",
+    "pi-heif>=1.4.0",
+    "pillow>=13.0.0",
+    "python-multipart>=0.0.37",
+    "scipy>=1.18.1",
+    "segno>=1.6.6",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/connbob/headmorph"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["headmorph"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
+
+[project.scripts]
+headmorph = "headmorph.server:main"
+headmorph-window = "headmorph.launcher:main"

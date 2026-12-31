@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>headmorph scan</title>
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css?v={build}">
+</head>
+<body>
+<main class="phone">
+  <h1>Scan your face</h1>
+  <svg class="demo" viewBox="0 0 120 120" aria-hidden="true">
+    <path d="M60 14c-23 0-34 17-34 40 0 27 15 52 34 52s34-25 34-52c0-23-11-40-34-40z" fill="#787b7d" stroke="#4b4b4b"/>
+    <g class="turn" fill="none" stroke="#dfe5d8" stroke-width="3" stroke-linecap="round"><path d="M42 54h9M69 54h9M60 58v16l-5 3M50 88h20"/></g>
+  </svg>
+  <ol>
+    <li>Face a window or lamp. Take off glasses and move hair off your face.</li>
+    <li>Hold the phone still at eye level, about 40 cm away.</li>
+    <li>Record 10 to 15 seconds. Keep a relaxed face and slowly turn your head left, right, then a little up and down.</li>
+  </ol>
+  <label class="btn main">Record video scan<input type="file" id="video" accept="video/*" capture="user" hidden></label>
+  <label class="btn">Take a photo<input type="file" id="snap" accept="image/*" capture="user" hidden></label>
+  <label class="btn">Choose from library<input type="file" id="pick" accept="image/*,video/*" multiple hidden></label>
+  <div class="stack" id="prog" hidden><p id="msg" role="status"></p><progress id="bar" max="1" value="0"></progress></div>
+  <p id="done" role="status"></p>
+</main>
+<script type="module">
+const sid = new URLSearchParams(location.search).get("s"), $ = (i) => document.getElementById(i);
+function say(t, bad) { $("done").textContent = t; $("done").style.color = bad ? "var(--bad)" : ""; }
+function send(path, field, files) {
+  return new Promise((ok, no) => {
+    const f = new FormData(); files.forEach((x) => f.append(field, x));
+    const r = new XMLHttpRequest(); r.open("POST", `/api/sessions/${sid}/${path}`);
+    r.upload.onprogress = (e) => { $("bar").value = e.loaded / e.total; $("msg").textContent = "Sending"; };
+    r.onload = () => { let d = {}; try { d = JSON.parse(r.responseText); } catch {} r.status < 300 ? ok(d) : no(new Error(typeof d.detail === "string" ? d.detail : "The upload failed. Try again.")); };
+    r.onerror = () => no(new Error("Lost connection to the computer. Check you're on the same network, then try again."));
+    r.send(f);
+  });
+}
+async function go(input) {
+  const files = [...input.files]; input.value = ""; if (!files.length) return;
+  say(""); $("prog").hidden = false; $("bar").value = 0; $("msg").textContent = "Sending";
+  try {
+    const video = files.find((f) => f.type.startsWith("video/")), photos = files.filter((f) => !f.type.startsWith("video/"));
+    let errors = [], added = 0;
+    if (photos.length) { const r = await send("photos", "files", photos); errors = r.errors; added = r.added.length; }
+    if (video) {
+      await send("scan", "file", [video]);
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 700));
+        const s = await (await fetch(`/api/sessions/${sid}`)).json();
+        if (!s.job) break;
+        if (s.job.error) throw new Error(s.job.error);
+        $("msg").textContent = s.job.label; $("bar").value = s.job.progress;
+      }
+      say("Scan done. Your head is on the computer screen.");
+    } else say([added ? "Photo added. Look at the computer screen." : "", ...errors.map((e) => e.error)].join(" ").trim(), !added);
+  } catch (e) { say(e.message, true); }
+  $("prog").hidden = true;
+}
+for (const i of ["video", "snap", "pick"]) $(i).onchange = (e) => go(e.target);
+fetch(`/api/sessions/${sid}`).then((r) => { if (!r.ok) say("This link has expired. Scan the QR code on the computer again.", true); });
+</script>
+</body>
+</html>

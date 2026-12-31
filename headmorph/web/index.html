@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>headmorph</title>
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css?v={build}">
+<script type="importmap">{"imports": {"three": "/static/vendor/three.module.js"}}</script>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1><img class="logo" src="/favicon.ico" alt=""> headmorph <small>version {build}</small></h1>
+    <input class="field name" id="name" maxlength="48" placeholder="Unnamed head" aria-label="Name of this head" autocomplete="off">
+    <span class="sp"></span>
+    <button class="btn" id="library" data-icon="folder">Saved heads</button>
+    <button class="btn" id="fresh" data-icon="page_white_add">New head</button>
+    <button class="btn main" id="openExport" data-icon="disk" disabled>Export</button>
+  </header>
+
+  <section class="side left" aria-label="Photos">
+    <div class="tabs"><span class="tab" aria-current="true"><img class="ico" src="/api/icon/photo.png" alt="">Photos</span></div>
+    <div class="sheet">
+      <div class="drop" id="drop">
+        <p>Drop photos here</p>
+        <button class="btn" id="choose" data-icon="add">Choose photos</button>
+        <button class="btn" id="phone" data-icon="phone">Scan with phone</button>
+        <input type="file" id="files" accept="image/*" multiple hidden>
+      </div>
+      <div id="job" class="stack" hidden><p id="jobLabel"></p><progress id="jobBar" max="1"></progress></div>
+      <div id="errors" class="stack" role="alert"></div>
+      <ul class="photos" id="photos"></ul>
+      <p class="dim" id="tips">One front-facing photo is enough. Add left and right three-quarter views for a truer nose and jaw. Best results: neutral face, even light, plain background.</p>
+    </div>
+  </section>
+
+  <main class="view" id="view">
+    <img class="overlay" id="overlay" alt="" hidden>
+    <div class="grips" id="grips" aria-hidden="true"></div>
+    <div class="tools" id="tools">
+      <button class="btn" id="lay" data-icon="layers" aria-pressed="false" title="Lay a see-through photo over the head, so you can match the head to it">Overlay photo</button>
+      <button class="btn" id="cmp" data-icon="picture" aria-pressed="false" title="Show a photo in the corner">Show photo</button>
+      <button class="btn" id="undo" data-icon="arrow_undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+      <button class="btn" id="redo" data-icon="arrow_redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
+      <button class="btn" id="home" data-icon="camera" title="Look at the head from the front again">Reset view</button>
+    </div>
+    <div class="lay" id="layBox" hidden>
+      <label class="row">Photo <select class="field" id="layPhoto"></select></label>
+      <label class="row grow">See-through <input type="range" id="layFade" min="0" max="1" step="0.02" value="0.5"></label>
+      <button class="btn" id="layOff">Done</button>
+    </div>
+    <div class="compare" id="compare" hidden><img alt="Reference photo"></div>
+    <div class="notices"><div class="notice" id="hint" role="status" hidden></div><div class="notice" id="status" role="status" hidden></div></div>
+    <p class="keys" id="keys"></p>
+    <div class="bar" id="bar"></div>
+  </main>
+
+  <section class="side right" aria-label="Head settings">
+    <div class="tabs" role="tablist" id="tabs">
+      <button class="tab" role="tab" data-tab="head" data-icon="user">Head</button>
+      <button class="tab" role="tab" data-tab="hair" data-icon="cut">Hair</button>
+      <button class="tab" role="tab" data-tab="skin" data-icon="palette">Skin</button>
+      <button class="tab" role="tab" data-tab="shape" data-icon="shape_handles">Shape</button>
+      <button class="tab" role="tab" data-tab="extras" data-icon="eye">Extras</button>
+    </div>
+    <div class="sheet" data-page="head" role="tabpanel">
+      <details class="cat" open><summary>Base head</summary><div class="stack">
+        <div class="bases" id="bases"></div>
+        <p class="dim" id="baseNote">The head your photos are shaped onto. A gold mark means a close match.</p>
+        <div id="baseBox"></div>
+      </div></details>
+      <details class="cat" open><summary>Body and outfit</summary><div class="stack" id="bodyBox"></div></details>
+    </div>
+    <div class="sheet" data-page="hair" role="tabpanel" hidden>
+      <details class="cat" open><summary>Hair</summary><div class="stack" id="hairBox"></div></details>
+    </div>
+    <div class="sheet" data-page="skin" role="tabpanel" hidden>
+      <details class="cat" open><summary>Colours</summary><div class="stack" id="colours"></div></details>
+      <details class="cat" open><summary>Skin</summary><div class="stack" id="look"></div></details>
+    </div>
+    <div class="sheet" data-page="shape" role="tabpanel" hidden>
+      <details class="cat" open><summary>Likeness to photos</summary><div class="stack" id="likeness"></div></details>
+      <div class="stack crazy" id="crazy"></div>
+      <details class="cat" open><summary>Face</summary><div class="stack" id="shape"></div></details>
+      <details class="cat" open><summary>Head, ears and neck</summary><div class="stack" id="skull"></div></details>
+    </div>
+    <div class="sheet" data-page="extras" role="tabpanel" hidden>
+      <details class="cat" open><summary>Accessories</summary><div class="stack" id="wearBox"></div></details>
+      <details class="cat" open><summary>Beard and stubble</summary><div class="stack" id="beardBox"></div></details>
+    </div>
+  </section>
+</div>
+
+<dialog id="phoneDlg" aria-labelledby="phoneTitle"><div class="title"><h2 id="phoneTitle">Scan with phone</h2><button class="shut" aria-label="Close">×</button></div><div class="stack">
+  <div id="phoneOn" class="stack">
+    <img class="qr" alt="QR code linking your phone to this head">
+    <p>Point your phone's camera at the code. The phone must be on the same network. Your scan appears here when it's done.</p>
+  </div>
+  <div id="phoneOff" class="stack">
+    <p>headmorph is only reachable from this computer right now.</p>
+    <p id="lanWindow" hidden>In the headmorph window, press <b>Stop</b>, choose <b>Phones and other computers on my network</b>, then press <b>Start</b>.</p>
+    <p id="lanCommand" hidden>Stop it and start it again with <code>uv run headmorph --lan</code></p>
+    <p class="dim">You'll get a private link that phones and other computers can use.</p>
+  </div>
+  <form method="dialog"><button class="btn">Close</button></form>
+</div></dialog>
+
+<dialog id="exportDlg" aria-labelledby="exportTitle"><div class="title"><h2 id="exportTitle">Export</h2><button class="shut" aria-label="Close">×</button></div><div class="stack">
+  <label class="stack">Name<input class="field" id="title" maxlength="48" value="My Head" autocomplete="off"></label>
+  <label class="stack">Face texture<select class="field" id="size">
+    <option value="512">512, same as HL2</option><option value="1024" selected>1024</option><option value="2048">2048</option></select></label>
+  <button class="btn main" data-target="install" id="install">Install in Garry's Mod on this computer</button>
+  <button class="btn" data-target="gma">Download .gma for Garry's Mod</button>
+  <button class="btn" data-target="gmod">Download Garry's Mod addon folder (.zip)</button>
+  <button class="btn" data-target="sbox">Download for s&amp;box (.zip)</button>
+  <p id="credit" class="dim" hidden></p>
+  <p id="exportMsg" role="status"></p>
+  <form method="dialog"><button class="btn">Close</button></form>
+</div></dialog>
+<dialog id="photoDlg" class="wide" aria-labelledby="photoTitle"><div class="title"><h2 id="photoTitle"></h2><button class="shut" aria-label="Close">×</button></div><div class="stack">
+  <p class="dim" id="photoHelp"></p>
+  <div class="row strip" id="photoStrip"></div>
+  <div class="canvas"><canvas id="photoCanvas"></canvas></div>
+  <div class="row" id="paintTools">
+    <label class="row grow">Brush <input type="range" id="brush" min="8" max="160" value="50" aria-label="Brush size"></label>
+    <label class="row"><input type="checkbox" id="eraser">Erase</label>
+    <button class="btn" id="paintClear">Clear all</button>
+  </div>
+  <div class="row" id="pickTools"><span class="swatch" id="swatch"></span><span class="dim grow" id="pickHint">Click the photo to take its colour.</span><button class="btn" id="screenPick" hidden>Pick from anywhere on screen</button></div>
+  <div class="row"><button class="btn main" id="photoSave">Save</button><button class="btn" id="photoCancel">Cancel</button></div>
+</div></dialog>
+
+<dialog id="libraryDlg" class="wide" aria-labelledby="libraryTitle"><div class="title"><h2 id="libraryTitle">Saved heads</h2><button class="shut" aria-label="Close">×</button></div><div class="stack">
+  <p class="dim">Heads save themselves as you work. Photos stay on the computer running headmorph.</p>
+  <ul class="heads" id="heads"></ul>
+  <form method="dialog"><button class="btn">Close</button></form>
+</div></dialog>
+<script type="module" src="/static/app.js?v={build}"></script>
+</body>
+</html>
