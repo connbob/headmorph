@@ -50,6 +50,7 @@ const middle = () => { const p = new THREE.Vector3(0, -2.5, -4); return shown.pl
 let centred = middle();
 const whole = wholeBody({ button: $("whole"), orbit, camera, view, parts: () => head.children,
   sides: () => ["--l", "--r"].map((n) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(n)) || 0),
+  top: () => $("tools").parentElement.getBoundingClientRect().bottom - view.getBoundingClientRect().top,
   before: () => lay.on && (setLay(false), true), changed: () => { if (whole.on) mask.set(false); lookAhead(); paintShown(); if (whole.on) refresh(0); } });
 function lookAhead() {  // straight on, dropping any movement that was still dying down
   orbit.enableDamping = false; orbit.update();
@@ -153,7 +154,7 @@ function still() {  // paint goes on a face at rest
   for (const b of $("bar").children) b.setAttribute("aria-pressed", "false");
   for (const m of head.children) m.morphTargetInfluences?.fill(0);
 }
-const flat = flatView(renderer, { brush, el, still, parts: () => head.children, mark: markAt, save: (b, n) => save(b, n), changed: () => { paintShown(); if (flat.on) refresh(0); } });
+const flat = flatView(renderer, { brush, el, still, whole: () => whole.on, parts: () => head.children, mark: markAt, save: (b, n) => save(b, n), changed: () => { paintShown(); if (flat.on) refresh(0); } });
 function markAt(hit) {  // where the brush is on the model, while it is over the flat picture
   ring.hidden = !hit || brush.tool === "picture"; if (ring.hidden) return;
   const [x, y] = onScreen(hit.at), front = brush.touch(x, y);

@@ -40,6 +40,7 @@
   <main class="view" id="view">
     <img class="overlay" id="overlay" alt="" hidden>
     <div class="grips" id="grips" aria-hidden="true"></div>
+    <div class="over">
     <div class="tools" id="tools">
       <button class="btn" id="lay" data-icon="layers" aria-pressed="false" title="Lay a see-through photo over the head, so you can match the head to it">Overlay photo</button>
       <button class="btn" id="cmp" data-icon="picture" aria-pressed="false" title="Show a photo in the corner">Show photo</button>
@@ -56,6 +57,7 @@
       <label class="row">Photo <select class="field" id="layPhoto"></select></label>
       <label class="row grow">See-through <input type="range" id="layFade" min="0" max="1" step="0.02" value="0.5"></label>
       <button class="btn" id="layOff">Done</button>
+    </div>
     </div>
     <div class="compare" id="compare" hidden><img alt="Reference photo"></div>
     <div class="notices"><div class="notice" id="hint" role="status" hidden></div><div class="notice" id="status" role="status" hidden></div></div>
@@ -150,7 +152,7 @@
     <label class="row grow"><input type="checkbox" id="faceLines"><span>Show the outline of the layout</span></label>
     <div class="row" id="faceSheets" hidden><button class="btn" data-id="face">Face</button><button class="btn" data-id="scalp">Scalp</button></div>
   </div>
-  <div class="canvas flat"><canvas id="faceCanvas" width="64" height="64" role="img" aria-label="The face texture"></canvas></div>
+  <div class="canvas whole-sheet"><canvas id="faceCanvas" width="64" height="64" role="img" aria-label="The face texture"></canvas></div>
   <p id="faceMsg" role="status"></p>
   <div class="choices two">
     <button class="btn main" data-face="face_png">Download picture (.png)</button>

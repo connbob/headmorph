@@ -91,7 +91,7 @@ export function flatView(renderer, tell) {
     const names = [...new Set(tell.parts().map((m) => m.userData.part))].filter((k) => brush.map(k)), order = (k) => ["face", "scalp", "neck"].indexOf(k) + 1 || 9;
     names.sort((a, b) => order(a) - order(b));
     if (!names.length) return false;
-    if (!names.includes(sheet)) sheet = names.find((k) => k.startsWith("body_") && sheet.startsWith("body_")) || names[0];
+    if (!names.includes(sheet)) sheet = names.find((k) => k.startsWith("body_") && sheet.startsWith("body_")) || (tell.whole() && names.find((k) => k.startsWith("body_"))) || names[0];
     const list = names.join();
     if (which.dataset.list !== list) { which.dataset.list = list; which.replaceChildren(...names.map((k) => new Option(label(k, names), k))); }
     which.value = sheet;
