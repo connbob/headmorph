@@ -46,6 +46,8 @@
       <button class="btn" id="undo" data-icon="arrow_undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
       <button class="btn" id="redo" data-icon="arrow_redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
       <button class="btn" id="home" data-icon="camera" title="Look at the head from the front again">Reset view</button>
+      <button class="btn" id="faceOnly" data-icon="user" aria-pressed="false" title="Hide the hair, hats, glasses and body">Face only</button>
+      <button class="btn" id="openFace" data-icon="picture_go" title="See the flat picture that is wrapped round the face, and download it">Face texture</button>
     </div>
     <div class="lay" id="layBox" hidden>
       <label class="row">Photo <select class="field" id="layPhoto"></select></label>
@@ -128,8 +130,31 @@
   <button class="btn" data-target="gmod">Download Garry's Mod addon folder (.zip)</button>
   <button class="btn" data-target="kit" title="Nothing is published. You get the addon, a picture, a description and the steps to follow.">Download Steam Workshop kit (.zip)</button>
   <button class="btn one" data-target="sbox">Download for s&amp;box (.zip)</button>
+  <div class="stack one blender">
+    <button class="btn" data-target="blender">Download for Blender (.glb)</button>
+    <label class="row"><input type="checkbox" id="blenderHead"><span>Head only, without the body</span></label>
+    <p class="dim">In Blender, choose File &gt; Import &gt; glTF 2.0 and pick the file. To make it smile, click the head, open the green triangle tab at the side, and look under Shape Keys.</p>
+  </div>
+  <button class="btn one" id="exportFace">Face texture, or the face on its own</button>
   <p id="credit" class="dim" hidden></p>
   <p id="exportMsg" role="status"></p>
+  <form method="dialog"><button class="btn">Close</button></form>
+</div></dialog>
+<dialog id="faceDlg" class="wide" aria-labelledby="faceTitle"><div class="title"><h2 id="faceTitle">Face texture</h2><button class="shut" aria-label="Close">×</button></div><div class="stack">
+  <p class="dim">The flat picture wrapped round the face, which modders call the facemask or facemap. Your paint is on it.</p>
+  <div class="row wrap">
+    <label class="row">Size <select class="field" id="faceSize"><option value="512">512, same as HL2</option><option value="1024" selected>1024</option><option value="2048">2048</option></select></label>
+    <label class="row grow"><input type="checkbox" id="faceLines"><span>Show the outline of the layout</span></label>
+    <div class="row" id="faceSheets" hidden><button class="btn" data-id="face">Face</button><button class="btn" data-id="scalp">Scalp</button></div>
+  </div>
+  <div class="canvas flat"><canvas id="faceCanvas" width="64" height="64" role="img" aria-label="The face texture"></canvas></div>
+  <p id="faceMsg" role="status"></p>
+  <div class="choices two">
+    <button class="btn main" data-face="face_png">Download picture (.png)</button>
+    <button class="btn" data-face="face_vtf" title="VTF and VMT files, with the bumps if the head has them. Nothing in the game is replaced.">Download Source material (.vtf, .vmt)</button>
+    <button class="btn" data-face="face_glb" title="The face, eyes and mouth, with its texture and expressions inside">Download the face in 3D (.glb)</button>
+    <button class="btn" data-face="face_obj" title="For programs that can't open .glb. It has no expressions.">Download the face in 3D (.obj)</button>
+  </div>
   <form method="dialog"><button class="btn">Close</button></form>
 </div></dialog>
 <dialog id="photoDlg" class="wide" aria-labelledby="photoTitle"><div class="title"><h2 id="photoTitle"></h2><button class="shut" aria-label="Close">×</button></div><div class="stack">

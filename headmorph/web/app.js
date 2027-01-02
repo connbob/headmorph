@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "/static/vendor/OrbitControls.js";
 const { painter } = await import(`/static/paint.js${new URL(import.meta.url).search}`);  // never one kept from an older copy
+const { facemap } = await import(`/static/facemap.js${new URL(import.meta.url).search}`);
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -113,7 +114,7 @@ function explain() {
 
 // ---- painting on the head
 const brush = painter(renderer, {
-  view, eye, parts: () => head.children, place: () => (shown.place ? new THREE.Matrix4().set(...shown.place) : null), said: (t) => hint(t), changed: () => { buttons(); paintShown(); },
+  view, eye, parts: () => head.children.filter((m) => m.visible), place: () => (shown.place ? new THREE.Matrix4().set(...shown.place) : null), said: (t) => hint(t), changed: () => { buttons(); paintShown(); },
   save: async (part, body, base) => (await getJson(`sessions/${session}/paint/${part}?head=${base}`, { method: "PUT", body })).version,
   load: (part, base, v) => api(`sessions/${session}/paint/${part}.png?head=${base}&v=${v}`).then((r) => r.blob()).catch(() => null),
 });
@@ -272,7 +273,7 @@ function showHead(data) {
     if (p.kind === "face" || p.kind === "scalp") brush.dress(mat, p.name);
     head.add(Object.assign(new THREE.Mesh(g, mat), { name: p.kind, userData: { part: p.name }, renderOrder: p.kind === "lens" ? 2 : p.alpha === "blend" ? 1 : 0 }));
   }
-  showShine(); brush.sync(data.paint);
+  showShine(); flat.sync(); brush.sync(data.paint);
 }
 function showShine() { for (const m of head.children) if (!["eye", "lens"].includes(m.name)) m.material.specularIntensity = m.name === "wear" ? 0.3 : settings.shine; }
 
@@ -882,12 +883,18 @@ function save(blob, name) { const url = URL.createObjectURL(blob); el("a", { hre
 const nameOf = (r) => /filename="([^"]+)"/.exec(r.headers.get("content-disposition"))[1];
 function snapshot() {  // the head as it is now, square, for the workshop
   const size = new THREE.Vector2(), ratio = renderer.getPixelRatio(), c = camera.clone(), out = el("canvas", { width: 512, height: 512 }), g = out.getContext("2d"), sky = g.createLinearGradient(0, 0, 0, 512);
+  for (const m of head.children) m.visible = true;
   renderer.getSize(size); c.clearViewOffset(); c.aspect = 1; c.updateProjectionMatrix();
   renderer.setPixelRatio(1); renderer.setSize(1024, 1024, false); renderer.render(scene, c);
   sky.addColorStop(0, "#5f9fd6"); sky.addColorStop(1, "#dbe9ee"); g.fillStyle = sky; g.fillRect(0, 0, 512, 512); g.imageSmoothingQuality = "high"; g.drawImage(renderer.domElement, 0, 0, 512, 512);
-  renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y, false); renderer.render(scene, eye());
+  flat.sync(); renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y, false); renderer.render(scene, eye());
   return out.toDataURL("image/jpeg", 0.92);
 }
+// ---- the face on its own
+const flat = facemap({
+  parts: () => head.children, save, nameOf,
+  ask: async (target, size) => { await brush.flush(); return api(`sessions/${session}/export`, { json: { settings, title: $("name").value.trim() || "My Head", target, size } }); },
+});
 const INSTALLED = "Installed. Restart Garry's Mod, then look under Player Model, or NPCs > Headmorph. Files are in ";
 async function exportPack(target, title, size, msg) {
   const { id } = await getJson("packs", { json: { ids: pack, title, size, target } });
@@ -908,7 +915,7 @@ for (const b of document.querySelectorAll("[data-target]")) b.onclick = async ()
   all.forEach((x) => (x.disabled = true)); msg.style.color = ""; msg.textContent = "Exporting";
   try {
     await brush.flush();
-    const target = b.dataset.target, title = $("title").value.trim() || (pack ? "My Heads" : "My Head"), size = +$("size").value;
+    const target = b.dataset.target + (b.dataset.target === "blender" && $("blenderHead").checked ? "_head" : ""), title = $("title").value.trim() || (pack ? "My Heads" : "My Head"), size = +$("size").value;
     if (pack) await exportPack(target, title, size, msg);
     else {
       const r = await api(`sessions/${session}/export`, { json: { settings, title, target, size, ...(target === "kit" ? { picture: snapshot() } : {}) } });

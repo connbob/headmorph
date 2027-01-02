@@ -30,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
-from . import BUILD, accessories, addon_parts, base, bodies, export_gmod, export_sbox, eyes, geometry, handles, morph, paint, paths, pipeline, report, scalp, scan, sharing, texture, updates, wear
+from . import BUILD, accessories, addon_parts, base, bodies, export_blender, export_gmod, export_sbox, eyes, facemap, geometry, handles, morph, paint, paths, pipeline, report, scalp, scan, sharing, texture, updates, wear
 from .source import vpk
 
 try:
@@ -1013,6 +1013,16 @@ def export(sid: str, body: ExportIn, request: Request):
             return _file(*_packed(files, body.title, body.target))
         if body.target == "sbox":
             return _file(sharing.zipped(export_sbox.build(h, body.title)), f"{slug}_sbox.zip")
+        if body.target in export_blender.TARGETS:
+            only_head = export_blender.TARGETS[body.target]
+            try:
+                return _file(export_blender.build(h, body.title, only_head), f"{slug}{'_head' if only_head else ''}.glb")
+            except LookupError as e:
+                raise HTTPException(422, str(e.args[0]) if e.args else "That can't be exported.") from e
+        if body.target == "face_look":
+            return facemap.look(h)
+        if body.target in facemap.TARGETS:
+            return _file(*facemap.make(h, body.title, body.target))
     raise HTTPException(422, "Unknown export target")
 
 
