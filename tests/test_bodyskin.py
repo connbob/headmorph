@@ -37,3 +37,6 @@ def test_an_addon_body_takes_the_heads_skin_colour(addon):  # noqa: F811
             got = np.median(new[changed][:, :3], 0)
             assert np.abs(got - bodies.tone(h)).max() < 0.1 and got.mean() < tone.mean() * 0.8
     assert most > 0.03
+    files, off = (export_gmod.build(x, "Test", "group01", body) for x in (h, plain))
+    ours = [k for k in files if "/player/" in k and k.endswith(".vtf") and k not in off or files[k] != off.get(k)]
+    assert any("skin" in k and k.endswith(".vtf") for k in ours)  # it reaches the game too

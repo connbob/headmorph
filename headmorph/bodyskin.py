@@ -10,7 +10,7 @@ import re
 
 import numpy as np
 
-from . import raster
+from . import bodies, raster
 from .morph import smoothstep
 
 SURE = ("_Hand", "_Finger", "Neck1", "Head1")
@@ -135,8 +135,8 @@ def find(b, i):
 
 def match(b, i, want):
     """Mesh i's texture with its bare skin in the colour `want`, or None if it shows none."""
-    found = find(b, i)
-    if found is None:
+    found = find(bodies.stock(b.path), i)  # as it came, since an export adds pieces to its copy
+    if found is None or i not in b.textures:
         return None
     m, tone = found
     tex = b.textures[i]
