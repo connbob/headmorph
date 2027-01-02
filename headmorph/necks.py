@@ -345,14 +345,15 @@ class Fit:
         x, uv, tris = wear._sheet(x, uv, m)
         return x, wear._unit(m.reshape(-1, 3)), uv, tris
 
-    def settle(self, skin, rows=26):
+    def settle(self, skin, sunk=9.0, rows=26):
         """Work out where the head's own skin stops short, once it has been moved. skin: triangles of all of it, covers included.
+        sunk: skin further in than this doesn't count, like the sides of the cover at the back beside a throat of another shape.
 
         Returns a plain neck to go there, or None: points, normals, uv, triangles. It is hidden just beneath the skin, and level with
         it from the skin's edge down."""
         seen = cast(skin - self._slid(skin), self.neck.chin, least=2.0, most=12)
         top, full = _zone(AZ)
-        have = np.isfinite(seen) & (np.abs(seen - self.want) < np.where(self.up < full, 1.0, 9))
+        have = np.isfinite(seen) & (seen - self.want < np.where(self.up < full, 1.0, 9)) & (self.want - seen < np.where(self.up < full, min(sunk, 1.0), 9))
         self.end = np.array([RISE[np.flatnonzero(c)[-1]] if c.any() else 4.0 for c in have.T])
         bottom = np.minimum(self.top - 2.2, self.deep - 1.5)
         if self.join is not None:

@@ -304,7 +304,7 @@ def place(head, src: Base, warped, dst: Base, collar: Base, others=(), own=False
         y[chest] = fit.narrow(y[chest])
     shown = [skin_] + [t for _, t in comes]
     covers = [e for e in head.extras if e.look == "skin"]
-    plain = fit.settle(np.concatenate([y[t] for t in shown] + [fit.move(e.pos)[e.tris] for e in covers]))
+    plain = fit.settle(np.concatenate([y[t] for t in shown] + [fit.move(e.pos)[e.tris] for e in covers]), 0.25 if comes and not own else 9.0)
     f = np.unique(np.concatenate([t.ravel() for t in shown]))
     y[f] = fit.sink(y[f])
     lit = n.copy()
@@ -576,19 +576,19 @@ def _within(piece, head, src: Base, G=np.eye(4)):
 
 
 def _lining(piece, collar: Base) -> Fill | None:
-    """The piece from `necks.Fit.line`, in a darker shade of the clothes round it."""
+    """The piece from `necks.Fit.line`, in the colour of the cloth around it, in deep shade."""
     p, n, uv, tris = piece
     chin, found = chin_of(collar), []
     for i in body_meshes(collar):
         t = collar.mdl.meshes[i].tris
         x = collar.pos[t].mean(1)
-        t = t[(np.hypot(x[:, 0], x[:, 2] + 9) < 20) & (np.abs(x[:, 1] - chin) < 20)]
+        t = t[(np.hypot(x[:, 0], x[:, 2] + 9) < 16) & (np.abs(x[:, 1] - chin + 4) < 6)]
         if len(t) and i in collar.textures and "skin" not in collar.material(collar.mdl.meshes[i]).lower():
             found.append(_colours(collar.textures[i], collar.mdl.verts["uv"][np.unique(t)]))
     if not found:
         return None
     noise = 1 + np.random.default_rng(2).standard_normal((32, 32, 1)) * 0.06
-    return Fill("lining", p, n, uv, tris, np.clip(np.median(np.concatenate(found), 0) * 0.45 * noise, 0, 1).astype(np.float32))
+    return Fill("lining", p, n, uv, tris, np.clip(np.median(np.concatenate(found), 0) * 0.25 * noise, 0, 1).astype(np.float32))
 
 
 def neck(b: Base, warp, pos) -> necks.Neck:
