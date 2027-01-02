@@ -766,8 +766,11 @@ def donor_of(b, title="", size=1024) -> Donor:
     k = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5], [1 / 3, 1 / 3, 1 / 3]])
     at = np.clip(((np.einsum("kj,njc->nkc", k, uv[t]) % 1) * size).astype(int), 0, size - 1)
     use = (wide[at[..., 1], at[..., 0]] > 0.45).any(1)
-    colour = _fill(rgb, inside & (m > 0.6))
-    soft = np.clip(m[..., None] * 1.6, 0, 1)
+    # Past the last strands goes the general colour of the hair there. Single strands drawn out that far would be stripes.
+    sure = inside & (m > 0.75)
+    w = sure.astype(np.float32)
+    colour = _fill(raster.blur(rgb * w[..., None], size / 110) / np.maximum(raster.blur(w, size / 110), 1e-3)[..., None], sure)
+    soft = conform_step(0.45, 0.85, m)[..., None]
     tex = np.dstack([rgb * soft + colour * (1 - soft), conform_step(0.25, 0.75, m)]).astype(np.float32)
     pieces = [(b.pos, uv, t[use], tex)] if use.sum() > 20 else []
     for i, (me, kind) in enumerate(zip(b.mdl.meshes, b.kinds)):
@@ -839,9 +842,11 @@ def dye(rgb, on, colour):
 def _tone(lum, around, level, colour):
     """Every strand keeps its shade; broad light and dark patches mostly go, or they would show as blotches in a bright colour."""
     mean, fine = level
-    v = 0.3 * (around - mean) + (lum - around) * min(0.24 / max(fine, 0.06), 1.5)
-    v = 0.48 * np.tanh(v / 0.48)
     colour = np.maximum(np.asarray(colour, np.float32), 0.02)
+    fair = conform_step(0.05, 0.4, float(colour @ LUM))  # the strands of fair hair differ less than those of black hair do
+    v = 0.3 * (1 - 0.4 * fair) * (around - mean) + (lum - around) * min((0.24 - 0.15 * fair) / max(fine, 0.06), 1.5)
+    most = 0.48 - 0.24 * fair
+    v = most * np.tanh(v / most)
     light = colour.max() * 0.88 * np.exp(v)
     shown = np.where(light > 0.7, 0.95 - 0.25 * np.exp(np.minimum(0.7 - light, 0) / 0.25), light)  # never flat, however bright the colour
     sheen = (0.35 * (light - shown) + 0.05 * np.maximum(v, 0))[..., None]
