@@ -11,16 +11,16 @@ your browser.
 - 26 base heads from the game, on any body and in any outfit.
 - The game's own hairstyles and beards in any colour, plus hats and glasses.
 - Heads, bodies, hair and accessories from addons you already have.
-- Sliders, or dots you drag on the face itself.
-- Scars, freckles, makeup and tattoos painted straight onto the head.
-- Exports a player model, NPCs and first-person hands for Garry's Mod, or a head for s&box. One player model can carry
-  several outfits, and one addon can hold up to 24 heads.
+- More than 50 shape sliders, or drag on the face itself.
+- Scars, freckles, makeup and tattoos painted straight onto the head, the body and the clothes.
+- Exports a player model, NPCs and first-person hands for Garry's Mod, a head for s&box, or the whole character for
+  Blender. One player model can carry several outfits, and one addon can hold up to 24 heads.
 
 ## Download
 
 You need 64-bit Windows and Garry's Mod installed through Steam.
 
-1. Get `headmorph-0.7.0.zip` from [Releases](https://github.com/connbob/headmorph/releases) (about 210 MB).
+1. Get `headmorph-0.8.0.zip` from [Releases](https://github.com/connbob/headmorph/releases) (about 210 MB).
 2. Extract the whole zip. It won't run from inside it.
 3. Double-click `headmorph.cmd`, choose who can connect, and press **Start**. The app opens in your browser.
 
@@ -86,14 +86,29 @@ lined where it is too wide.
   again to take it off. Each has sliders for size and position. Outfits never add a hat by themselves.
 - **Beards** come from the game's own characters, in any colour.
 - **Colours:** type a hex code, or press the dropper beside skin, eyes or hair to pick from a photo or anywhere on screen.
-- **Move the view:** right-drag turns it, the wheel zooms, and middle-drag (or Shift and right-drag) slides it.
-- **Move features by hand:** left-drag a dot on the face. **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) step through changes.
-- **Sliders:** drag them, or type a percentage. Tick **Crazy features** at the top of **Shape** to go far past the usual limits.
+- **Move the view:** the buttons above the head turn it to an exact side, angled, front or back view. **Whole body** shows the
+  full outfit, and **Face only** hides the hair, hats, glasses and body. Or drag beside the head to turn it, use the wheel to
+  zoom, and Shift and right-drag to slide.
+- **Shape the face by hand:** point at part of the face to see what it changes and which way, then drag. From the side you get
+  other places to drag, such as the bridge of the nose, and how far the brow and chin stick out. **Undo** and **Redo** (Ctrl+Z,
+  Ctrl+Y) step through changes.
+- **Sliders:** drag them, or type a percentage. The **Shape** tab also has ready-made noses, eyes, mouths and jaws, and
+  **Surprise me** for a random face. Tick **Crazy features** to take the sliders far past the usual limits. Dragging on the face
+  always keeps to the usual range.
 - **Overlay photo** lays a see-through photo over the head from the same angle, so you can line the head up with it.
 - **Touch up** on a photo paints over anything that shouldn't end up on the skin.
 - **Paint:** open the **Paint** tab and drag on the head. There is a brush, freckles, scars, an eraser, and tattoos from a few
   shapes, your own words or a picture file. **Undo** works there too. Paint stays in place when you change the shape or the base
-  head. It goes on skin only, not on modelled hair, hats or glasses.
+  head. It doesn't go on modelled hair, hats or glasses.
+- **Paint the whole body:** press **Whole body** and paint on the clothes, hands and neck as well. Each outfit keeps its own paint.
+  Some clothes use one bit of picture in two places, such as both hands, and the page tells you when that happens. In Garry's
+  Mod the paint shows on the player model, its outfits, the NPCs and your first-person arms.
+- **Show texture layout** on the **Paint** tab opens the flat picture behind the face or clothes, with lines showing how it wraps
+  round the model. Paint on it directly, or download it with or without the lines.
+- **Face texture** shows the flat picture wrapped round the face, which modders call the facemask or facemap, paint included.
+  Download it as a PNG or a Source material, or take the bare face as `.glb` or `.obj`.
+- **Bodies from addons** take the head's skin colour on bare hands, arms and legs. If it colours something that isn't skin, turn
+  off **Match the body's skin to the head** on the **Head** tab.
 - **Saved heads:** heads save themselves as you work. **New head** starts another one and keeps the last.
 - **Share a head:** under **Saved heads**, **Share** saves a `.headmorph` file. Someone else can open it with **Open a shared
   head**, or drop it on the page, and carry on editing. It has the photos in it, so only send it to people you trust. Anything
@@ -109,6 +124,7 @@ lined where it is too wide.
 |---|---|
 | Garry's Mod | Player model with matching first-person hands, and NPCs, with Valve's rig, flexes, lip-sync and hitboxes intact. No `studiomdl` needed. |
 | s&box | FBX with ARKit-style morphs, hair and glasses, `.vmdl`, materials, and a `.clothing` item that replaces the Human's head. |
+| Blender | One `.glb` with the head, body, hair and accessories as separate objects, with textures, skeleton and expressions as shape keys. In Blender: **File > Import > glTF 2.0**. |
 
 Each photo has two switches. **Shape** uses it for the 3D fit; **Skin** uses it for the texture. Turn Skin off for a
 photo with bad lighting or glasses, for example.
@@ -116,6 +132,8 @@ photo with bad lighting or glasses, for example.
 ## Limits
 
 - NPCs of story characters use a citizen's skeleton wearing the character's clothes.
+- s&box only gets the head, so paint on the neck, skin and clothes below it stays out.
+- Clothes cut differently don't share paint, so paint made with one base head's outfit may not show with another's.
 - In s&box long hair is fixed to the head, so it doesn't rest on the shoulders or swing.
 - Outfits to change into work on the citizen bodies only, not on story characters or bodies from addons.
 - Heads on a different body can show a join on the neck. On Alyx's body it is easy to see, because she has a bare throat cut
@@ -152,6 +170,8 @@ The first run spends a few seconds drawing pictures of the 26 base heads. If Ste
 7. The head is fitted to the chosen body (`bodies.py`). The compiled MDL, VVD and VTX are patched directly
    (`source/mdl.py`), or written as FBX (`fbx.py`).
 8. Paint is kept as a see-through layer over the finished skin (`paint.py`, `web/paint.js`).
+9. Dragging on the face bends the head in the page with the exact movement each slider causes, worked out by `handles.py` and
+   `morph.py` and applied in `web/sculpt.js`.
 
 It takes a few seconds on the processor, so no particular graphics card is needed.
 
