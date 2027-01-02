@@ -175,18 +175,38 @@ def _wear(b, extras, positions, G, origin):
     return parts
 
 
-def assemble(head: Head, look: bodies.Look):
-    """Build one game model. Returns it with [(source base, mesh number, material name, role)]."""
+def _filler(b, neck, lining):
+    """The neck under a collar, and the cloth that closes a wide one, as model parts."""
+    names, parts = b.mdl.bone_names, []
+    if neck:
+        p, n, uv, tris, _ = neck
+        down = np.linspace(0, 1, len(p)) ** 2  # rows run from the chin to the collar
+        two = [names.index(f"ValveBiped.Bip01_{x}") for x in ("Neck1", "Spine4")]
+        parts.append(mdl.Part("hm_neck", p, n, uv, tris, np.tile([*two, 0], (len(p), 1)), np.c_[1 - down, down, 0 * down]))
+    if lining:  # part of the clothes, so it stays with the shoulders
+        p, n, uv, tris, _ = lining
+        parts.append(mdl.Part("hm_lining", p, n, uv, tris, np.tile([names.index("ValveBiped.Bip01_Spine4"), 0, 0], (len(p), 1)),
+                              np.tile([1.0, 0, 0], (len(p), 1))))
+    return parts
+
+
+def assemble(head: Head, look: bodies.Look, more=()):
+    """Build one game model. Returns it with [(source base, mesh number, material name, role)].
+    more: other looks whose clothes it also carries, to change into in the game."""
     key = head.base.key
-    b = base_mod.load_model(look.frame, key if look.own else "body")
+    own = look.own and all(x.own for x in more)
+    b = base_mod.load_model(look.frame, key if own else "body")
     keep_out = [i for i, k in enumerate(b.kinds) if k in head.hidden]
     mats = []
     clothes = base_mod.load_model(look.clothes, "clothes") if look.clothes else None
-    if look.own:
+    wardrobe = [base_mod.load_model(x.clothes or x.frame, "clothes") for x in more]
+    for c in wardrobe:
+        bodies.slim(c)
+    if own:
         _warp(head, b)
         G, origin, moved = np.eye(4), b.origin, None
         mats += [(b, i, b.material(me), k) for i, (me, k) in enumerate(zip(b.mdl.meshes, b.kinds)) if i not in keep_out and k != "body"]
-        neck, lining = bodies.own_neck(head, b, bodies.stock(look.frame)), None
+        fills = [(bodies.own_neck(head, b, bodies.stock(look.frame)), None)] + [(None, None)] * len(more)
         src = b
     else:
         src = base_mod.load_model(base_mod.model_path(key), key)
@@ -194,7 +214,7 @@ def assemble(head: Head, look: bodies.Look):
         origin = src.origin
         bodies.slim(b)
         collar = clothes or b
-        at = bodies.place(head, src, src.mdl.verts["pos"].astype(float), b, collar)
+        at = bodies.place(head, src, src.mdl.verts["pos"].astype(float), b, collar, wardrobe)
         G = at.shift
         inv = np.linalg.inv(G)
         moved = bodies.eased(head, base_mod.to_face(at.pos @ inv[:3, :3].T + inv[:3, 3], origin))
@@ -205,30 +225,42 @@ def assemble(head: Head, look: bodies.Look):
         names = [f"hm_{src.material(src.mdl.meshes[i])}" for i in at.keep]
         b.mdl.graft("head", src.mdl, at.keep, names, at.turn, at.pos, unit(turn(src.mdl.verts["normal"])), unit(turn(src.mdl.tangents[:, :3])))
         mats += [(src, i, n, src.kinds[i]) for i, n in zip(at.keep, names)]
-        neck, lining = at.neck, at.lining
-    if neck:
-        p, n, uv, tris, tex = neck
-        down = np.linspace(0, 1, len(p)) ** 2  # rows run from the chin to the collar
-        two = [b.mdl.bone_names.index(f"ValveBiped.Bip01_{x}") for x in ("Neck1", "Spine4")]
-        b.mdl.add_bodypart("neck", [mdl.Part("hm_neck", p, n, uv, tris, np.tile([*two, 0], (len(p), 1)), np.c_[1 - down, down, 0 * down])])
-        mats.append((src, tex, "hm_neck", "neck"))
-    if lining:  # part of the clothes, so it stays with the shoulders
-        p, n, uv, tris, tex = lining
-        spine = b.mdl.bone_names.index("ValveBiped.Bip01_Spine4")
-        b.mdl.add_bodypart("lining", [mdl.Part("hm_lining", p, n, uv, tris, np.tile([spine, 0, 0], (len(p), 1)), np.tile([1.0, 0, 0], (len(p), 1)))])
-        mats.append((src, tex, "hm_lining", "neck"))
+        fills = at.fills
     own_body = bodies.body_meshes(b)
-    if clothes:
-        bodies.tuck(clothes)
+    if more:
+        # The clothes on the frame can't be taken off, so hide them and put every outfit, that one included, on a switch.
         keep_out += own_body
-        ids = bodies.body_meshes(clothes)
-        pos, turn_ = bodies.pose(clothes.mdl, b.mdl, clothes.mdl.verts["pos"].astype(float))
-        rot = lambda v: np.einsum("nij,nj->ni", turn_, v.astype(float))
-        names = [f"hm_{clothes.material(clothes.mdl.meshes[i])}" for i in ids]
-        b.mdl.graft("clothes", clothes.mdl, ids, names, turn_, pos, rot(clothes.mdl.verts["normal"]), rot(clothes.mdl.tangents[:, :3]))
-        mats += [(clothes, i, n, "body") for i, n in zip(ids, names)]
+        choices = []
+        for j, (c, fill) in enumerate(zip([clothes or b, *wardrobe], fills)):
+            if c is not b:
+                bodies.tuck(c)
+            pos, turn_ = bodies.pose(c.mdl, b.mdl, c.mdl.verts["pos"].astype(float))
+            normal = np.einsum("nij,nj->ni", turn_, c.mdl.verts["normal"].astype(float))
+            parts = _filler(b, *fill)
+            mats += [(src, tex[4], f"{p.material}_{j}", "neck") for p, tex in zip(parts, filter(None, fill))]
+            for p in parts:
+                p.material += f"_{j}"
+            for i in bodies.body_meshes(c):
+                name = f"hm_{j}_{c.material(c.mdl.meshes[i])}"
+                parts.append(c.mdl.piece(i, b.mdl, name, pos, normal))
+                mats.append((c, i, name, "body"))
+            choices.append(parts)
+        b.mdl.add_choices("outfit", choices)
     else:
-        mats += [(b, i, b.material(b.mdl.meshes[i]), "body") for i in own_body]
+        for p, fill in zip(_filler(b, *fills[0]), filter(None, fills[0])):
+            b.mdl.add_bodypart(p.material[3:], [p])
+            mats.append((src, fill[4], p.material, "neck"))
+        if clothes:
+            bodies.tuck(clothes)
+            keep_out += own_body
+            ids = bodies.body_meshes(clothes)
+            pos, turn_ = bodies.pose(clothes.mdl, b.mdl, clothes.mdl.verts["pos"].astype(float))
+            rot = lambda v: np.einsum("nij,nj->ni", turn_, v.astype(float))
+            names = [f"hm_{clothes.material(clothes.mdl.meshes[i])}" for i in ids]
+            b.mdl.graft("clothes", clothes.mdl, ids, names, turn_, pos, rot(clothes.mdl.verts["normal"]), rot(clothes.mdl.tangents[:, :3]))
+            mats += [(clothes, i, n, "body") for i, n in zip(ids, names)]
+        else:
+            mats += [(b, i, b.material(b.mdl.meshes[i]), "body") for i in own_body]
     for i in keep_out:
         b.mdl.hide_mesh(i)
     if head.extras:
@@ -296,7 +328,7 @@ def _materials(head: Head, mats, matdir, files):
         if role == "face":
             text = text if base_mod.is_citizen(head.base.key) else FACE_VMT
             swaps = {"basetexture": ours}
-            files[f"{out}.vtf"] = vtf.write(_img(head.face_tex))
+            files[f"{out}.vtf"] = vtf.write(_img(head.painted_face()))
             if head.relief is not None:
                 files[f"{out}_n.vtf"] = vtf.write(_img(head.relief), normal=True)
                 swaps["bumpmap"] = f"{ours}_n"
@@ -316,7 +348,7 @@ def _materials(head: Head, mats, matdir, files):
         out, ours = f"materials/{matdir}/hm_{e.name}", f"{matdir}/hm_{e.name}"
         if f"{out}.vmt" in files:
             continue
-        files[f"{out}.vtf"] = vtf.write(_img(e.texture))
+        files[f"{out}.vtf"] = vtf.write(_img(head.painted(e)))
         if e.look == "skin":  # the same finish as the face beside it
             text = _less_shine(_patched_vmt(FACE_VMT, {"basetexture": ours}), head.settings.shine)
             files[f"{out}.vmt"] = text.encode("latin1")
@@ -355,21 +387,44 @@ def hands(head: Head, slug, files) -> str | None:
     return f"models/{name}.mdl"
 
 
-def build(head: Head, title: str, outfit="group01", body="auto") -> dict[str, bytes]:
-    if outfit not in OUTFITS:
+# What else can be listed in the game's NPC menu: label, addition to the name, and how it is set up. The game's own resistance and
+# enemy rebel are made the same way. 131080 is a medic who drops a health kit.
+GUNS = '{ "weapon_smg1", "weapon_pistol", "weapon_ar2", "weapon_shotgun" }'
+NPCS = {
+    "friendly": ("Friendly, unarmed", "", {"SquadName": "resistance"}, '{ "" }', 0),
+    "rebel": ("Friendly, armed", "armed", {"SquadName": "resistance"}, GUNS, 0),
+    "medic": ("Friendly medic, armed", "medic", {"SquadName": "resistance"}, '{ "weapon_smg1", "weapon_pistol" }', 131080),
+    "hostile": ("Hostile, armed", "hostile", {"SquadName": "overwatch", "Hostile": "1"}, GUNS, 0),
+    "brawler": ("Hostile, crowbar only", "hostile, crowbar", {"SquadName": "overwatch", "Hostile": "1"}, '{ "weapon_crowbar" }', 0),
+}
+
+
+def _npc(slug, name, model, kind):
+    _, suffix, keys, weapons, flags = NPCS[kind]
+    label = f"{name} ({suffix})" if suffix else name
+    keys = ", ".join(['citizentype = "4"', *(f'{k} = "{v}"' for k, v in keys.items())])
+    return [f'list.Set("NPC", "headmorph_{slug}{"" if kind == "friendly" else "_" + kind}", {{', f'\tName = "{label}",', '\tClass = "npc_citizen",',
+            f'\tModel = "{model}",', '\tCategory = "Headmorph",', f"\tKeyValues = {{ {keys} }},", *([f"\tSpawnFlags = {flags},"] if flags else []),
+            f"\tWeapons = {weapons}", "})"]
+
+
+def build(head: Head, title: str, outfit="group01", body="auto", more=(), npcs=("friendly",), slug=None) -> dict[str, bytes]:
+    """more: other outfits the player model can change into. npcs: which of `NPCS` to list. slug: a name for its files, if not the title's."""
+    if outfit not in OUTFITS or any(o not in OUTFITS for o in more):
         raise ValueError("unknown outfit")
     if body not in bodies.BODIES and not body.startswith("addon:"):
         raise ValueError("unknown body")
-    slug = slugify(title)
+    slug = slug or slugify(title)
     files: dict[str, bytes] = {}
     models = {}
-    for kind in ("player", "npc"):
+    for kind in ("player", "npc") if npcs else ("player",):
         look = bodies.choose(head.base.key, body, outfit, kind)
         if look is None:
             continue
+        others = [x for o, x in bodies.choices(head.base.key, body, more) if o != outfit] if kind == "player" else []
         name = f"headmorph/{slug}/{kind}"
         matdir = f"models/headmorph/{slug}/{kind}"
-        b, mats = assemble(head, look)
+        b, mats = assemble(head, look, others)
         # Our folder is searched first, so reusing Valve's material names overrides them per model.
         _materials(head, mats, matdir, files)
         b.mdl.add_material_dir(matdir.replace("/", "\\") + "\\")
@@ -398,10 +453,9 @@ def build(head: Head, title: str, outfit="group01", body="auto") -> dict[str, by
         lua += [f'player_manager.AddValidModel("{safe}", "{models["player"]}")',
                 f'player_manager.AddValidHands("{safe}", "{arms}", 0, "0000000")',
                 f'list.Set("PlayerOptionsModel", "{safe}", "{models["player"]}")']
-    if "npc" in models:
-        lua += [f'list.Set("NPC", "headmorph_{slug}", {{', f'\tName = "{safe}",', '\tClass = "npc_citizen",',
-                f'\tModel = "{models["npc"]}",', '\tCategory = "Headmorph",',
-                '\tKeyValues = { citizentype = 4 }', "})"]
+    for kind in NPCS:
+        if "npc" in models and kind in npcs:
+            lua += _npc(slug, safe, models["npc"], kind)
     files[f"lua/autorun/headmorph_{slug}.lua"] = ("\n".join(lua) + "\n").encode()
     return files
 
@@ -435,4 +489,7 @@ def install(files: dict[str, bytes], title: str, addons: Path | None = None) -> 
         p = root / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
+    for old in (root / "lua/autorun").glob("headmorph_*.lua"):  # heads that were in this pack last time
+        if f"lua/autorun/{old.name}" not in files:
+            old.unlink()
     return root

@@ -18,7 +18,6 @@ import tempfile
 import threading
 import time
 import uuid
-import zipfile
 from collections import OrderedDict
 from pathlib import Path
 from typing import Annotated, Literal
@@ -31,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
-from . import BUILD, accessories, addon_parts, base, bodies, export_gmod, export_sbox, eyes, geometry, handles, morph, paths, pipeline, scalp, scan, texture, wear
+from . import BUILD, accessories, addon_parts, base, bodies, export_gmod, export_sbox, eyes, geometry, handles, morph, paint, paths, pipeline, report, scalp, scan, sharing, texture, updates, wear
 from .source import vpk
 
 try:
@@ -46,6 +45,7 @@ WEB = Path(__file__).resolve().parent / "web"
 STORE = paths.PROJECTS
 MAX_PHOTO, MAX_VIDEO, MAX_PHOTOS = 40 << 20, 400 << 20, 16
 MAX_SESSIONS = 24  # in memory; older ones reload from disk
+MAX_PACK = 24  # heads in one addon
 
 work = threading.Semaphore(2)  # heavy numpy jobs at once
 pictures = threading.Semaphore(1)  # hair pictures wait for each other, never the other way round
@@ -65,6 +65,9 @@ class Session:
         self.used = self.created = time.time()
         self.name = ""
         self.settings: dict | None = None  # as last sent by the page
+        self.paint: dict[str, np.ndarray] = {}  # see `paint.PARTS`
+        self.paint_base = self.laid = None  # the head the face was painted on; the paint as last carried to another
+        self.paint_version = uuid.uuid4().hex[:8]
 
     @classmethod
     def open(cls, sid: str) -> "Session":
@@ -78,6 +81,10 @@ class Session:
                 s.photos[p["id"]] = p | {"photo": pipeline.load_photo(f.read_bytes())}
                 if (m := s.mask_file(p["id"])).exists():
                     s.photos[p["id"]]["photo"].mask = read_mask(m.read_bytes(), s.photos[p["id"]]["photo"])
+        for part in paint.PARTS:
+            if (f := s.paint_file(part)).exists() and (a := paint.read(f.read_bytes())) is not None:
+                s.paint[part] = a
+        s.paint_base = meta.get("paint_base")
         s.version = 1
         return s
 
@@ -85,13 +92,45 @@ class Session:
         self.dir.mkdir(parents=True, exist_ok=True)
         meta = [{k: v for k, v in p.items() if k != "photo"} for p in self.photos.values()]
         paths.write(self.dir / "session.json", json.dumps(
-            {"name": self.name, "created": self.created, "settings": self.settings, "photos": meta}).encode())
+            {"name": self.name, "created": self.created, "settings": self.settings, "photos": meta,
+             "paint_base": self.paint_base}).encode())
 
     def thumb_file(self, pid) -> Path:
         return self.dir / f"{pid}_thumb.jpg"
 
     def mask_file(self, pid) -> Path:
         return self.dir / f"{pid}_mask.png"
+
+    def paint_file(self, part) -> Path:
+        return self.dir / f"paint_{part}.png"
+
+    def set_paint(self, part: str, layer: np.ndarray | None, on: str):
+        """on: the base head whose layout it is in."""
+        with self.lock:
+            if layer is None:
+                self.paint.pop(part, None)
+                self.paint_file(part).unlink(missing_ok=True)
+            else:
+                self.paint[part] = layer
+                paths.write(self.paint_file(part), paint.write(layer))
+            if part == "face":
+                self.paint_base = on
+            self.paint_version, self.laid = uuid.uuid4().hex[:8], None
+            self.save()
+
+    def layers(self, key: str) -> dict[str, np.ndarray]:
+        """The paint as it goes on base head `key`."""
+        with self.lock:
+            out = dict(self.paint)
+            if "face" in out and self.paint_base != key:
+                if self.laid is None or self.laid[0] != key:
+                    try:
+                        moved = paint.carry(out["face"], base.load(self.paint_base), base.load(key))
+                    except LookupError:  # made on a head from an addon that is gone
+                        moved = None
+                    self.laid = key, moved
+                out["face"] = self.laid[1]
+            return {k: v for k, v in out.items() if v is not None}
 
     def remember(self, body: "SettingsIn"):
         """Keep the latest settings with the head, so it can be reopened as it was."""
@@ -126,6 +165,19 @@ class Session:
             self.changed()
             return self.photos[pid]
 
+    def set_mask(self, pid, mask):
+        with self.lock:
+            self.photos[pid]["photo"].mask = mask
+            if mask is None:
+                self.mask_file(pid).unlink(missing_ok=True)
+            else:  # stored re-encoded, never as received
+                b = io.BytesIO()
+                a = Image.fromarray((mask * 255).astype("u1"))
+                red = [Image.new("L", a.size, v) for v in (229, 80, 60)]
+                Image.merge("RGBA", [*red, a]).save(b, "PNG")
+                paths.write(self.mask_file(pid), b.getvalue())
+            self.changed()
+
     def solve(self):
         with self.lock:
             use = [p["photo"] for p in self.photos.values() if p["shape"]]
@@ -137,13 +189,16 @@ class Session:
         with self.lock:
             key = (self.version, repr(st))
             if self.cache and self.cache[0] == key:
-                return self.cache[1]
+                h = self.cache[1]
+                h.paint = self.layers(h.base.key)
+                return h
             face = self.solve()
             skin = [p["photo"] for p in self.photos.values() if p["skin"]]
             for p in self.photos.values():  # skin-only photos still need a camera of their own
                 if p["skin"] and not p["shape"]:
                     pipeline.solve([p["photo"]])
             h = pipeline.make(face, skin, st, shape_photos=[p["photo"] for p in self.photos.values() if p["shape"]])
+            h.paint = self.layers(h.base.key)
             self.cache = (key, h)
             return h
 
@@ -265,6 +320,8 @@ class SettingsIn(BaseModel):
     adjust: dict[str, Annotated[list[float], Field(min_length=4, max_length=4)]] = {}
     body: str = "auto"
     outfit: Literal[tuple(bodies.OUTFITS)] = "group01"
+    more_outfits: list[Literal[tuple(bodies.OUTFITS)]] = Field([], max_length=len(bodies.OUTFITS))  # for the export: others to change into in the game
+    npcs: list[Literal[tuple(export_gmod.NPCS)]] = Field(["friendly"], max_length=len(export_gmod.NPCS))  # for the export
 
     @model_validator(mode="before")
     @classmethod
@@ -281,7 +338,7 @@ class SettingsIn(BaseModel):
         if not self.hair_from.startswith("addon:") and self.hair_from not in scalp.DONORS:
             raise HTTPException(422, "Unknown hairstyle")
         rgb = lambda c: tuple(min(max(float(x), 0), 1) for x in c) if c else None
-        plain = self.model_dump(exclude={"extreme"}) | dict(
+        plain = self.model_dump(exclude={"extreme", "more_outfits", "npcs"}) | dict(
             sliders={k: v for k, v in self.sliders.items() if k in morph.SLIDERS and v}, hair=rgb(self.hair),
             iris=rgb(self.iris), skin=rgb(self.skin), beard_colour=rgb(self.beard_colour), size=size,
             accessories=tuple(dict.fromkeys(self.accessories)),
@@ -295,6 +352,7 @@ class ExportIn(BaseModel):
     title: str = Field("My Head", min_length=1, max_length=48)
     target: str
     size: int = 1024
+    picture: str | None = Field(None, max_length=6 << 20)  # a data address, for the workshop
 
 
 class PhotoPatch(BaseModel):
@@ -323,7 +381,7 @@ EXPRESSIONS = {"Talk": {"jawOpen": 0.7}, "Smile": {"mouthSmile_L": 1, "mouthSmil
                "Surprise": {"browInnerUp": 1, "browOuterUp_L": 1, "browOuterUp_R": 1, "eyeWide_L": 1, "eyeWide_R": 1, "jawOpen": 0.35}}
 
 
-def _names(st: pipeline.Settings) -> dict:
+def _tags(st) -> dict:
     """What the addon things in use are called, for a page that hasn't looked through the addons."""
     out = {}
     for tag in {st.base, st.body, st.hair_from, *st.accessories}:
@@ -335,21 +393,11 @@ def _names(st: pipeline.Settings) -> dict:
     return out
 
 
-def preview(h: pipeline.Head) -> dict:
+def drawn(h: pipeline.Head, at: bodies.Scene):
+    """Everything to draw: (kind, points, normals, uv, triangles, texture, None or how it is see-through, is it moved by expressions, name)."""
     m = h.base.mdl
-    shapes = pipeline.stage("expressions", [h.pos], lambda: export_sbox.morphs(h))
-    combo = {n: sum(shapes[k] * w for k, w in parts.items()) for n, parts in EXPRESSIONS.items()}
     flat = {i: eyes.flat_eye(h.base, i, e, h.iris, head=h) for i, e in eyes.eye_meshes(h.base)}
     uv = m.verts["uv"]
-    at = bodies.scene(h, h.settings.body, h.settings.outfit)
-    parts = []
-
-    def add(kind, pos, normal, u, tris, tex, alpha=None, bump=None, morphs={}):
-        used, inv = np.unique(tris, return_inverse=True)
-        parts.append(dict(kind=kind, pos=b64(pos[used]), normal=b64(normal[used]), uv=b64(u[used]), index=b64(inv.reshape(-1), "<u4"),
-                          tex=None if tex is None else png(tex) if alpha else jpeg(tex), alpha=alpha, bump=png(bump[..., :3]) if bump is not None else None,
-                          morphs={n: b64(d[used]) for n, d in morphs.items() if np.abs(d[used]).max() > 1e-3}))
-
     for i, me in enumerate(m.meshes):
         kind = h.base.kinds[i]
         if not len(me.tris) or kind == "body" or not h.shown(i):
@@ -357,16 +405,15 @@ def preview(h: pipeline.Head) -> dict:
         if i in flat:
             u = uv.copy()
             tex, u[me.start : me.start + me.count] = flat[i]
-            add("eye", at.pos, at.normal, u, me.tris, tex, morphs=combo)
+            yield "eye", at.pos, at.normal, u, me.tris, tex, None, True, ""
         elif kind == "face":
-            add("face", at.pos, at.normal, uv, me.tris, h.face_tex, bump=h.relief, morphs=combo)
+            yield "face", at.pos, at.normal, uv, me.tris, h.face_tex, None, True, "face"
         else:
             t = h.tinted(i)
-            add(kind, at.pos, at.normal, uv, me.tris, h.base.textures.get(i) if t is None else t,
-                "blend" if h.base.see_through(i) else None, morphs=combo if kind == "mouth" else {})
+            yield kind, at.pos, at.normal, uv, me.tris, h.base.textures.get(i) if t is None else t, "blend" if h.base.see_through(i) else None, kind == "mouth", ""
     for pos, normal, u, tris, b, i in at.body:
         if isinstance(i, np.ndarray):
-            add("neck", pos, normal, u, tris, i)
+            yield "neck", pos, normal, u, tris, i, None, False, ""
             continue
         tex = bodies.sheet(b, i, h)
         if tex is not None:
@@ -374,10 +421,36 @@ def preview(h: pipeline.Head) -> dict:
             if tex.shape[2] > 3 and (re.search(r"blendtintbybasealpha.{0,4}1", b.vmt(i)) if b.content else "/player/" in b.path):  # player clothes are grey and tinted in game; show the default blue
                 tint = tex[..., 3:]
                 tex = tex[..., :3] * (1 - tint + tint * np.array([0.35, 0.5, 0.58]))
-        add("body", pos, normal, u, tris, tex)
+        yield "body", pos, normal, u, tris, tex, None, False, ""
     for e, pos in zip(h.extras, at.extras):
-        add({"lens": "lens", "skin": "scalp"}.get(e.look, "wear"), pos, e.normal, e.uv, e.tris, e.texture,
-            "blend" if e.look == "lens" else "cut" if e.look == "hair" else None)
+        yield ({"lens": "lens", "skin": "scalp"}.get(e.look, "wear"), pos, e.normal, e.uv, e.tris, e.texture,
+               "blend" if e.look == "lens" else "cut" if e.look == "hair" else None, False, e.name)
+
+
+def portrait(h: pipeline.Head, size=512, yaw=18) -> np.ndarray:
+    """A picture of a finished head and shoulders."""
+    at, parts, normals = bodies.scene(h, h.settings.body, h.settings.outfit), [], []
+    for kind, pos, normal, u, tris, tex, alpha, _, name in drawn(h, at):
+        tex = paint.over(tex, h.paint.get(name)) if kind in ("face", "scalp") else np.full((2, 2, 3), 0.5, np.float32) if tex is None else tex
+        parts.append((pos, tris, u, tex if alpha else tex[..., :3]))
+        normals.append(normal)
+    f = np.unique(h.base.face.tris)
+    middle = (at.pos[f].min(0) + at.pos[f].max(0)) / 2
+    big = geometry.render(parts, normals, geometry.orbit(yaw, middle + [0, -3.5, 0], distance=110, size=size * 2, fill=42), size * 2, _GREY)[0]
+    return np.asarray(Image.fromarray(big).resize((size, size), Image.LANCZOS))
+
+
+def preview(h: pipeline.Head) -> dict:
+    shapes = pipeline.stage("expressions", [h.pos], lambda: export_sbox.morphs(h))
+    combo = {n: sum(shapes[k] * w for k, w in parts.items()) for n, parts in EXPRESSIONS.items()}
+    at = bodies.scene(h, h.settings.body, h.settings.outfit)
+    parts = []
+    for kind, pos, normal, u, tris, tex, alpha, moves, name in drawn(h, at):
+        used, inv = np.unique(tris, return_inverse=True)
+        bump = h.relief if kind == "face" else None
+        parts.append(dict(kind=kind, name=name, pos=b64(pos[used]), normal=b64(normal[used]), uv=b64(u[used]), index=b64(inv.reshape(-1), "<u4"),
+                          tex=None if tex is None else png(tex) if alpha else jpeg(tex), alpha=alpha, bump=png(bump[..., :3]) if bump is not None else None,
+                          morphs={n: b64(d[used]) for n, d in combo.items() if np.abs(d[used]).max() > 1e-3} if moves else {}))
     # A head on another body is drawn where that body holds it, so its handles go along.
     f = np.unique(h.base.face.tris)
     k_, R, t = geometry.similarity(h.pos[f[::7]], at.pos[f[::7]])
@@ -387,7 +460,7 @@ def preview(h: pipeline.Head) -> dict:
                   moves={k: [round(float(x), 4) for x in R @ v] for k, v in g["moves"].items()}) for g in handles.find(h)]
     hexc = lambda c: None if c is None else "#" + "".join(f"{int(min(max(x, 0), 1) * 255):02x}" for x in c)
     return dict(parts=parts, iris=hexc(h.iris), hair=hexc(h.hair_rgb), skin=hexc(h.cmap.dst if h.cmap else None),
-                expressions=list(EXPRESSIONS), credit=pipeline.credit(h), names=_names(h.settings), handles=grips, place=[round(float(x), 5) for x in place.ravel()], matched=scalp.DONORS.get(h.matched, ""))
+                expressions=list(EXPRESSIONS), credit=pipeline.credit(h), names=_tags(h.settings), handles=grips, place=[round(float(x), 5) for x in place.ravel()], matched=scalp.DONORS.get(h.matched, ""))
 
 
 # -- access -------------------------------------------------------------------------------------
@@ -500,7 +573,7 @@ def info(request: Request):
         bases, problem = [], str(e)
     local = is_local(request)
     return dict(bases=bases, problem=problem, sliders=morph.SLIDERS, skull=list(morph.SKULL_SLIDERS), outfits=bodies.OUTFITS,
-                bodies=bodies.available() if bases else {}, hair=wear.HAIR, beards=wear.BEARD, accessories=accessories.available() if bases else {}, donors=scalp.DONORS, most=morph.MOST, wear_most=accessories.MOST, local=local, lan=access.lan, window=access.window,
+                bodies=bodies.available() if bases else {}, hair=wear.HAIR, beards=wear.BEARD, accessories=accessories.available() if bases else {}, npcs={k: v[0] for k, v in export_gmod.NPCS.items()}, most_pack=MAX_PACK, donors=scalp.DONORS, most=morph.MOST, wear_most=accessories.MOST, local=local, lan=access.lan, window=access.window,
                 can_install=local and problem is None and vpk.gmod_addons_dir() is not None)
 
 
@@ -849,18 +922,41 @@ async def set_mask(sid: str, pid: str, request: Request):
     mask = read_mask(data, ph) if data else None
     if mask is not None and mask.max() < 0.05:
         mask = None
-    with s.lock:
-        ph.mask = mask
-        if mask is None:
-            s.mask_file(pid).unlink(missing_ok=True)
-        else:  # stored re-encoded, never as received
-            b = io.BytesIO()
-            a = Image.fromarray((mask * 255).astype("u1"))
-            red = [Image.new("L", a.size, v) for v in (229, 80, 60)]
-            Image.merge("RGBA", [*red, a]).save(b, "PNG")
-            paths.write(s.mask_file(pid), b.getvalue())
-        s.changed()
+    s.set_mask(pid, mask)
     return s.state()
+
+
+@app.get("/api/sessions/{sid}/paint/{part}.png")
+def get_paint(sid: str, part: str, head: str = "male_07"):
+    """Paint as it goes on base head `head`."""
+    s = get(sid)
+    if part not in paint.PARTS or head not in base.LABELS and not ADDON.fullmatch(head):
+        raise HTTPException(404)
+    with work:
+        try:
+            layer = s.layers(head).get(part)
+        except LookupError as e:
+            raise HTTPException(404) from e
+    if layer is None:
+        raise HTTPException(404)
+    return Response(paint.write(layer), media_type="image/png")
+
+
+@app.put("/api/sessions/{sid}/paint/{part}")
+async def set_paint(sid: str, part: str, request: Request, head: str):
+    """Store what was painted on base head `head`. An empty request clears it."""
+    s = get(sid)
+    if part not in paint.PARTS or head not in base.LABELS and not ADDON.fullmatch(head):
+        raise HTTPException(404)
+    if int(request.headers.get("content-length") or 0) > 20 << 20:
+        raise HTTPException(413, "That paint is too large.")
+    data = await request.body()
+    try:
+        layer = paint.read(data) if data else None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    await run_in_threadpool(s.set_paint, part, layer, head)
+    return {"version": s.paint_version}
 
 
 @app.get("/api/sessions/{sid}/suggest")
@@ -876,7 +972,8 @@ def make_preview(sid: str, body: SettingsIn):
     s.remember(body)
     try:
         with work:
-            return preview(s.head(body.settings(512)))
+            h = s.head(body.settings(512))
+            return preview(h) | {"paint": {"version": s.paint_version, "base": h.base.key, "parts": list(h.paint)}}
     except LookupError as e:
         raise HTTPException(422, str(e.args[0]) if e.args else "Something chosen from an addon can't be used.") from e
 
@@ -889,32 +986,309 @@ def export(sid: str, body: ExportIn, request: Request):
     if body.target == "install" and not is_local(request):
         raise HTTPException(403, "Installing only works in a browser on the computer that runs headmorph.")
     slug = export_gmod.slugify(body.title)
+    s.remember(body.settings)
     with work:
         try:
             h = s.head(body.settings.settings(body.size))
         except LookupError as e:
             raise HTTPException(422, str(e.args[0]) if e.args else "Something chosen from an addon can't be used.") from e
-        if body.target in ("gma", "gmod", "install"):
-            files = export_gmod.build(h, body.title, body.settings.outfit, body.settings.body)
+        if body.target in ("gma", "gmod", "install", "kit"):
+            files = _addon(h, body.settings, body.title)
             if body.target == "install":
                 try:
                     return {"installed": str(export_gmod.install(files, body.title))}
                 except FileNotFoundError as e:
                     raise HTTPException(409, str(e)) from e
-            if body.target == "gma":
-                return _file(export_gmod.package(files, body.title), f"{slug}.gma")
-            return _file(_zip({f"headmorph_{slug}/{k}": v for k, v in files.items()}), f"{slug}_gmod.zip")
+            if body.target == "kit":
+                picture = None
+                if m := re.match(r"data:image/(?:jpeg|png);base64,", body.picture or ""):
+                    try:
+                        picture = base64.b64decode(body.picture[m.end():], validate=True)
+                    except ValueError as e:
+                        raise HTTPException(422, "That picture could not be read.") from e
+                try:
+                    return _file(sharing.kit(body.title, [body.title], files, picture or _jpg(portrait(h)), [h], _publisher(request)), f"{slug}_workshop.zip")
+                except ValueError as e:
+                    raise HTTPException(422, str(e)) from e
+            return _file(*_packed(files, body.title, body.target))
         if body.target == "sbox":
-            return _file(_zip(export_sbox.build(h, body.title)), f"{slug}_sbox.zip")
+            return _file(sharing.zipped(export_sbox.build(h, body.title)), f"{slug}_sbox.zip")
     raise HTTPException(422, "Unknown export target")
 
 
-def _zip(files: dict[str, bytes]) -> bytes:
+def _addon(h, st: SettingsIn, title, slug=None) -> dict[str, bytes]:
+    return export_gmod.build(h, title, st.outfit, st.body, [o for o in st.more_outfits if o != st.outfit], tuple(st.npcs), slug)
+
+
+def _packed(files, title, target) -> tuple[bytes, str]:
+    slug = export_gmod.slugify(title)
+    if target == "gma":
+        return export_gmod.package(files, title), f"{slug}.gma"
+    return sharing.zipped({f"headmorph_{slug}/{k}": v for k, v in files.items()}), f"{slug}_gmod.zip"
+
+
+def _jpg(a: np.ndarray) -> bytes:
     b = io.BytesIO()
-    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
-        for k, v in files.items():
-            z.writestr(k, v)
+    Image.fromarray(a).save(b, "JPEG", quality=92)
     return b.getvalue()
+
+
+def _publisher(request) -> str | None:
+    """The game's own tool for publishing, if it is on the computer the steps will be followed on."""
+    at = vpk.gmod_addons_dir() if is_local(request) else None
+    tool = at and at.parents[1] / "bin/gmpublish.exe"
+    return str(tool) if tool and tool.exists() else None
+
+
+# -- several heads in one addon -------------------------------------------------------------------
+class PackIn(BaseModel):
+    ids: list[Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]] = Field(min_length=1, max_length=MAX_PACK)
+    title: str = Field("My Heads", min_length=1, max_length=48)
+    target: Literal["gma", "gmod", "install", "kit"]
+    size: Literal[512, 1024, 2048] = 1024
+
+
+packs: OrderedDict[str, dict] = OrderedDict()  # finished files wait here to be fetched
+
+
+def _names(heads: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """(title, file name) for each (name, id), all different."""
+    out, used = [], set()
+    for n, (name, _) in enumerate(heads, 1):
+        name = name or f"Head {n}"
+        title, k = name, 1
+        while title.lower() in used or export_gmod.slugify(title)[:16] in used:
+            k += 1
+            title = f"{k} {name}"
+        used |= {title.lower(), export_gmod.slugify(title)[:16]}
+        out.append((title, export_gmod.slugify(title)[:16]))
+    return out
+
+
+def _grid(pictures: list[np.ndarray]) -> np.ndarray:
+    n = int(np.ceil(np.sqrt(len(pictures))))
+    rows = int(np.ceil(len(pictures) / n))
+    cell = 512 // n
+    out = np.full((512, 512, 3), int(_GREY * 255), np.uint8)
+    top = (512 - rows * cell) // 2
+    for i, p in enumerate(pictures):
+        row = min(n, len(pictures) - i // n * n)  # the last row may be short, so centre it
+        y, x = top + i // n * cell, (512 - row * cell) // 2 + i % n * cell
+        out[y : y + cell, x : x + cell] = np.asarray(Image.fromarray(p).resize((cell, cell), Image.LANCZOS))
+    return out
+
+
+def _make_pack(job: dict, body: PackIn, tool):
+    files, heads, pictures, skipped = {}, [], [], []
+    todo = []
+    for sid in dict.fromkeys(body.ids):
+        try:
+            todo.append((get(sid).name, sid))
+        except HTTPException:
+            skipped.append("A head that was deleted")
+    names = _names(todo)
+    for i, ((title, slug), (_, sid)) in enumerate(zip(names, todo)):
+        job |= {"done": i, "label": f"Making {title}"}
+        s = get(sid)
+        st = SettingsIn(**(s.settings or {}))
+        try:
+            with work:
+                h = s.head(st.settings(body.size))
+                files |= _addon(h, st, title, f"{export_gmod.slugify(body.title)[:12]}_{slug}")
+                if body.target == "kit":
+                    pictures.append(portrait(h, 512 if len(todo) == 1 else 256))
+            heads.append((title, h if h.credits else None))
+        except (LookupError, HTTPException, ValueError) as e:
+            skipped.append(f"{title}: {(e.detail if isinstance(e, HTTPException) else str(e.args[0]) if e.args else '') or 'it could not be made'}")
+        finally:
+            s.cache = None  # two dozen finished heads would fill the memory
+    job |= {"skipped": skipped, "label": "Packing"}
+    if not heads:
+        raise ValueError("None of those heads could be made. " + " ".join(skipped))
+    export_gmod._share(files)
+    if body.target == "install":
+        job["installed"] = str(export_gmod.install(files, body.title))
+    elif body.target == "kit":
+        slug = export_gmod.slugify(body.title)
+        job["file"] = sharing.kit(body.title, [t for t, _ in heads], files, _jpg(_grid(pictures)), [h for _, h in heads if h], tool), f"{slug}_workshop.zip"
+    else:
+        job["file"] = _packed(files, body.title, body.target)
+    job |= {"made": len(heads), "done": len(todo)}
+
+
+@app.post("/api/packs")
+def start_pack(body: PackIn, request: Request):
+    """Put several saved heads in one addon, each as it was last set up. Ask `/api/packs/<id>` how far it is."""
+    if body.target == "install" and not is_local(request):
+        raise HTTPException(403, "Installing only works in a browser on the computer that runs headmorph.")
+    if any(j["state"] == "working" for j in packs.values()):
+        raise HTTPException(409, "Another pack is being made. Wait for it to finish.")
+    pid, tool = uuid.uuid4().hex, _publisher(request)
+    job = packs[pid] = dict(state="working", label="Starting", done=0, total=len(body.ids), skipped=[])
+    while len(packs) > 2:
+        packs.popitem(last=False)
+
+    def run():
+        try:
+            _make_pack(job, body, tool)
+            job["state"] = "ready"
+        except (ValueError, FileNotFoundError) as e:
+            job.update(state="failed", error=str(e))
+        except Exception:
+            log.exception("pack failed")
+            job.update(state="failed", error="The pack could not be made.")
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"id": pid}
+
+
+def _pack(pid) -> dict:
+    if pid not in packs:
+        raise HTTPException(404, "That pack is no longer here. Make it again.")
+    return packs[pid]
+
+
+@app.get("/api/packs/{pid}")
+def pack_progress(pid: str):
+    return {k: v for k, v in _pack(pid).items() if k != "file"}
+
+
+@app.get("/api/packs/{pid}/file")
+def pack_file(pid: str):
+    job = _pack(pid)
+    if "file" not in job:
+        raise HTTPException(404, "That pack isn't ready.")
+    return _file(*job["file"])
+
+
+# -- heads as files -------------------------------------------------------------------------------
+@app.get("/api/sessions/{sid}/share")
+def share(sid: str):
+    """One head as a file someone else can open and carry on with. It contains the photos."""
+    s = get(sid)
+    with s.lock:
+        photos = []
+        for p in s.photos.values():
+            b = io.BytesIO()
+            export_gmod._img(p["photo"].rgb).save(b, "JPEG", quality=95)
+            mask = s.mask_file(p["id"])
+            photos.append(dict(picture=b.getvalue(), mask=mask.read_bytes() if mask.exists() else None, shape=p["shape"], skin=p["skin"]))
+        st = SettingsIn(**(s.settings or {}))
+        layers = {k: paint.write(v) for k, v in s.paint.items()}
+        data = sharing.wrap(s.name, st.model_dump(), photos, {"base": s.paint_base, "parts": layers}, _tags(st))
+        return _file(data, f"{export_gmod.slugify(s.name)}.headmorph")
+
+
+def _without_missing(st: SettingsIn, known: dict) -> tuple[SettingsIn, list[str]]:
+    """Settings with the nearest ordinary choice in place of anything from addons this computer doesn't have."""
+    lost, missing = {}, []
+
+    def here(tag):
+        if not tag.startswith("addon:"):
+            return True
+        try:
+            addon_parts.find(tag[6:])
+            return True
+        except LookupError:
+            d = known.get(tag) if isinstance(known.get(tag), dict) else {}
+            part, title = (re.sub(r"\s+", " ", str(d.get(k) or ""))[:80] for k in ("label", "title"))
+            missing.append(f"“{part}” from the addon “{title}”" if title else "Something from an addon")
+            return False
+
+    if not here(st.base):
+        lost["base"] = "male_07"
+    if not here(st.body):
+        lost["body"] = "auto"
+    if st.hair_style == "borrow" and not here(st.hair_from):
+        lost |= {"hair_style": "keep", "hair_from": "female_04"}
+    worn = [x for x in st.accessories if here(x)]
+    return st.model_copy(update=lost | {"accessories": worn, "adjust": {k: v for k, v in st.adjust.items() if k in worn}}), missing
+
+
+def _open_shared(data: bytes) -> dict:
+    got = sharing.unwrap(data)
+    try:
+        st = SettingsIn(**got["settings"])
+        st, missing = _without_missing(st, got["addons"])
+        st.settings(512)  # refuses anything unknown
+    except (ValueError, TypeError, HTTPException) as e:
+        raise ValueError("That head uses choices this version doesn't know. Update headmorph to open it.") from e
+    s = Session(uuid.uuid4().hex)
+    try:
+        s.name, s.settings, failed = got["name"], st.model_dump(), 0
+        for i, p in enumerate(got["photos"][:MAX_PHOTOS], 1):
+            try:
+                new = s.add(p["picture"], f"Photo {i}", p["skin"])
+            except pipeline.PhotoError:
+                failed += 1
+                continue
+            new["shape"] = p["shape"]
+            if p["mask"]:
+                s.set_mask(new["id"], read_mask(p["mask"], new["photo"]))
+        for part, png_ in got["paint"]["parts"].items():
+            on = got["paint"]["base"]
+            if part != "face" or on in base.LABELS:
+                if (layer := paint.read(png_)) is not None:
+                    s.set_paint(part, layer, on)
+        s.save()
+    except BaseException:
+        shutil.rmtree(s.dir, ignore_errors=True)
+        raise
+    with sessions_lock:
+        sessions[s.id] = s
+    return dict(id=s.id, name=s.name, missing=list(dict.fromkeys(missing)), failed=failed)
+
+
+@app.post("/api/heads")
+async def open_shared(file: UploadFile = File(...)):
+    data = await file.read(sharing.MOST + 1)
+    if len(data) > sharing.MOST:
+        raise HTTPException(413, "That file is too big to be a head.")
+    try:
+        return await run_in_threadpool(_open_shared, data)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+# -- help -----------------------------------------------------------------------------------------
+class UpdatesIn(BaseModel):
+    on: bool | None = None
+    now: bool = False
+
+
+@app.post("/api/updates")
+def look_for_update(body: UpdatesIn, request: Request):
+    if not is_local(request):
+        raise HTTPException(403, "Only the computer running headmorph can look for a newer version.")
+    if body.on is not None:
+        updates.enable(body.on)
+    return updates.check(body.now)
+
+
+class ReportIn(BaseModel):
+    note: str = Field("", max_length=4000)
+    errors: list[Annotated[str, Field(max_length=2000)]] = Field([], max_length=50)
+    session: str | None = None
+    photos: bool = False
+
+
+@app.post("/api/report")
+def problem_report(body: ReportIn, request: Request):
+    """Everything useful for finding out what went wrong. Photos only if asked for."""
+    st, photos = None, []
+    if body.session:
+        s = get(body.session)
+        st = s.settings
+        for p in s.photos.values():
+            b = io.BytesIO()
+            if body.photos:
+                export_gmod._img(p["photo"].rgb).save(b, "JPEG", quality=90)
+            facts = {k: p[k] for k in ("yaw", "pitch", "face_px", "shape", "skin")} | {"size": list(p["photo"].rgb.shape[1::-1]), "touched": p["photo"].mask is not None}
+            photos.append((facts, b.getvalue() or None))
+    local = is_local(request)
+    about = {"Garry's Mod": "found" if vpk.gmod_addons_dir() else "not found", "Browser": request.headers.get("user-agent", "")[:200],
+             "Opened from": "this computer" if local else "another device", "Network access": "on" if access.lan else "off"}
+    return _file(report.build(body.note, body.errors, st, photos, about, local), f"headmorph_report_{time.strftime('%Y%m%d_%H%M')}.zip")
 
 
 def _file(data: bytes, name: str) -> Response:

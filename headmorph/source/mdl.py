@@ -358,33 +358,44 @@ class Mdl:
 
     def add_bodypart(self, name: str, parts: list[Part]):
         """Append `parts` as one always-visible body part, drawn at every level of detail."""
-        parts = [p for p in parts if len(p.tris)]
-        if not parts:
-            return
-        refs = self._add_materials([p.material for p in parts])
-        nlods = struct.unpack_from("<i", self.vvd, 12)[0]
-        first = len(self.verts)
-        total = sum(len(p.pos) for p in parts)
+        self.add_choices(name, [parts])
 
-        # MDL: body part -> model -> meshes. Offsets inside each record are relative to that record.
+    def add_choices(self, name: str, choices: list[list[Part]]):
+        """Append a body part with one or more alternatives. The game shows one of them at a time, the first unless told otherwise."""
+        choices = [c for c in ([p for p in parts if len(p.tris)] for parts in choices) if c]
+        if not choices:
+            return
+        flat = [p for parts in choices for p in parts]
+        refs = iter(self._add_materials([p.material for p in flat]))
+        nlods = struct.unpack_from("<i", self.vvd, 12)[0]
+        first = at = len(self.verts)
+
+        # MDL: body part -> models -> meshes. The models lie side by side, and offsets inside each record are relative to that record.
         nbp = self._i(232)
-        radius = float(max(np.linalg.norm(p.pos, axis=1).max() for p in parts))
-        head = struct.pack("<64sif9i", name.encode("latin1")[:63], 0, radius, len(parts), MODEL_SIZE, total, first * 48,
-                           first * 16, 0, 0, 0, 0)
-        model = self._add_bodypart_record(name, head.ljust(MODEL_SIZE + MESH_SIZE * len(parts), b"\0"))
-        off = 0
-        for k, (p, ref) in enumerate(zip(parts, refs)):
-            o = model + MODEL_SIZE + MESH_SIZE * k
-            struct.pack_into("<9i3f", self.mdl, o, ref, model - o, len(p.pos), off, 0, 0, 0, 0, len(self.meshes), *p.pos.mean(0))
-            struct.pack_into("<8i", self.mdl, o + 52, *[len(p.pos)] * 8)
-            self._mesh_key[nbp, 0, k] = len(self.meshes)
-            self.meshes.append(Mesh(name, ref, 0, first + off, len(p.pos), [], np.asarray(p.tris, int) + first + off))
-            off += len(p.pos)
+        d = bytearray(MODEL_SIZE * len(choices))
+        for c, parts in enumerate(choices):
+            o = MODEL_SIZE * c
+            radius = float(max(np.linalg.norm(p.pos, axis=1).max() for p in parts))
+            total = sum(len(p.pos) for p in parts)
+            label = name if len(choices) == 1 else f"{name}_{c + 1}"
+            struct.pack_into("<64sif9i", d, o, label.encode("latin1")[:63], 0, radius, len(parts), len(d) - o, total, at * 48, at * 16, 0, 0, 0, 0)
+            off = 0
+            for k, p in enumerate(parts):
+                m, ref = len(d), next(refs)
+                d += bytes(MESH_SIZE)
+                struct.pack_into("<9i3f", d, m, ref, o - m, len(p.pos), off, 0, 0, 0, 0, len(self.meshes), *p.pos.mean(0))
+                struct.pack_into("<8i", d, m + 52, *[len(p.pos)] * 8)
+                self._mesh_key[nbp, c, k] = len(self.meshes)
+                self.meshes.append(Mesh(label, ref, 0, at + off, len(p.pos), [], np.asarray(p.tris, int) + at + off))
+                off += len(p.pos)
+            at += total
+        self._add_bodypart_record(name, bytes(d), len(choices))
 
         # Bones the original never skinned to at some detail level would otherwise not be posed.
-        self._mark_bones({int(b) for p in parts for b in np.unique(p.bones[p.weights > 0])}, nlods)
-        self._add_vertices(parts, nlods)
-        self._add_strips([[self._strip_group(p, t) for t in _palettes(p, self._bones_per_strip)] for p in parts], nlods)
+        self._mark_bones({int(b) for p in flat for b in np.unique(p.bones[p.weights > 0])}, nlods)
+        assert first == len(self.verts)
+        self._add_vertices(flat, nlods)
+        self._add_strips([[[self._strip_group(p, t) for t in _palettes(p, self._bones_per_strip)] for p in parts] for parts in choices], nlods)
 
     @property
     def _bones_per_strip(self):
@@ -465,7 +476,7 @@ class Mdl:
         tan = np.c_[tangent[every], src.tangents[every, 3]].astype("<f4")
         self._mark_bones({int(b) for b in np.unique(new["bone"][use])}, nlods)
         self._append_vertices(new, tan, nlods)
-        self._add_strips([src._strips(i, bones) for i in keep], nlods, [src._strip_flags(i) for i in keep])
+        self._add_strips([[src._strips(i, bones) for i in keep]], nlods, [src._strip_flags(i) for i in keep])
 
     def match_bones(self, other: "Mdl") -> list[int]:
         """For each of our bones, the same bone in `other`, or its nearest ancestor there."""
@@ -536,14 +547,14 @@ class Mdl:
             o = self._i(160) + b * BONE_SIZE + 160
             struct.pack_into("<i", self.mdl, o, self._i(o) | sum(0x400 << n for n in range(nlods)))
 
-    def _add_bodypart_record(self, name, model: bytes) -> int:
-        """Store a packed model and list it as a new body part. Returns the model's offset."""
+    def _add_bodypart_record(self, name, models: bytes, count=1) -> int:
+        """Store packed models and list them as a new body part. Returns the offset of the first."""
         nbp, bpo = self._i(232, 2)
         recs = [(self._str(bpo + 16 * i + self._i(bpo + 16 * i)), *self._i(bpo + 16 * i + 4, 2),
                  bpo + 16 * i + self._i(bpo + 16 * i + 12)) for i in range(nbp)]
         strs = [self._append_str(r[0]) for r in recs] + [self._append_str(name)]
-        at = self._grow(model)
-        recs.append((name, 1, recs[-1][1] * recs[-1][2], at))
+        at = self._grow(models)
+        recs.append((name, count, recs[-1][1] * recs[-1][2], at))
         table = self._grow(bytes(16 * len(recs)))
         for i, (_, n, b, m) in enumerate(recs):
             o = table + 16 * i
@@ -595,8 +606,9 @@ class Mdl:
         self._nfile += len(new)
         self.verts = np.concatenate([self.verts, new])
 
-    def _add_strips(self, groups, nlods, flags=None):
-        """groups: for each mesh, a list of (vertices, indices, index count, vertex count, strips, flags)."""
+    def _add_strips(self, choices, nlods, flags=None):
+        """choices: for each alternative of a new body part, and for each of its meshes, a list of
+        (vertices, indices, index count, vertex count, strips, flags)."""
         d = self.vtx
         nbp, bpo = struct.unpack_from("<2i", d, 28)
         old = [(n, bpo + 8 * i + o) for i in range(nbp) for n, o in [struct.unpack_from("<2i", d, bpo + 8 * i)]]
@@ -605,34 +617,48 @@ class Mdl:
         switch = [struct.unpack_from("<f", d, lods + 12 * i + 8)[0] for i in range(nlods)]
 
         table = len(d)
-        d += bytes(8 * (nbp + 1))
-        for i, (n, at) in enumerate(old + [(1, table + 8 * (nbp + 1))]):
+        models = table + 8 * (nbp + 1)
+        d += bytes(8 * (nbp + 1) + 8 * len(choices))
+        for i, (n, at) in enumerate([*old, (len(choices), models)]):
             struct.pack_into("<2i", d, table + 8 * i, n, at - (table + 8 * i))
         struct.pack_into("<2i", d, 28, nbp + 1, table)
-        d += struct.pack("<2i", nlods, 8)
-        lod = len(d)
-        meshes = lod + 12 * nlods
-        for i in range(nlods):  # every level shares the same strips
-            d += struct.pack("<2if", len(groups), meshes - (lod + 12 * i), switch[i])
-        d += bytes(9 * len(groups))
-        for k, gs in enumerate(groups):
-            m, at = meshes + 9 * k, len(d)
-            struct.pack_into("<2iB", d, m, len(gs), at - m, flags[k] if flags else 0)
-            d += bytes(25 * len(gs))
-            for j, (vb, ib, nidx, nv, strips, gf) in enumerate(gs):
-                g = at + 25 * j
-                v_o = len(d)
-                d += vb
-                i_o = len(d)
-                d += ib
-                s_o = len(d)
-                d += bytes(27 * len(strips))
-                for n, (f, changes) in enumerate(strips):
-                    r = s_o + 27 * n
-                    struct.pack_into("<4ihB2i", d, r, *f, len(changes), len(d) - r)
-                    for hw, b in changes:
-                        d += struct.pack("<2i", hw, b)
-                struct.pack_into("<6iB", d, g, nv, v_o - g, nidx, i_o - g, len(strips), s_o - g, gf)
+        for c, groups in enumerate(choices):
+            lod = len(d)
+            struct.pack_into("<2i", d, models + 8 * c, nlods, lod - (models + 8 * c))
+            meshes = lod + 12 * nlods
+            for i in range(nlods):  # every level shares the same strips
+                d += struct.pack("<2if", len(groups), meshes - (lod + 12 * i), switch[i])
+            d += bytes(9 * len(groups))
+            for k, gs in enumerate(groups):
+                self._add_strip_groups(meshes + 9 * k, gs, flags[k] if flags else 0)
+
+    def _add_strip_groups(self, header, groups, flags):
+        d, at = self.vtx, len(self.vtx)
+        struct.pack_into("<2iB", d, header, len(groups), at - header, flags)
+        d += bytes(25 * len(groups))
+        for j, (vb, ib, nidx, nv, strips, gf) in enumerate(groups):
+            g = at + 25 * j
+            v_o = len(d)
+            d += vb
+            i_o = len(d)
+            d += ib
+            s_o = len(d)
+            d += bytes(27 * len(strips))
+            for n, (f, changes) in enumerate(strips):
+                r = s_o + 27 * n
+                struct.pack_into("<4ihB2i", d, r, *f, len(changes), len(d) - r)
+                for hw, b in changes:
+                    d += struct.pack("<2i", hw, b)
+            struct.pack_into("<6iB", d, g, nv, v_o - g, nidx, i_o - g, len(strips), s_o - g, gf)
+
+    def piece(self, index: int, other: "Mdl", material: str, pos, normal) -> Part:
+        """One of our meshes as a part to append to `other`. pos, normal: every vertex of ours, already in its space."""
+        me = self.meshes[index]
+        v = self.verts[me.start : me.start + me.count]
+        use = np.arange(3) < v["nbones"][:, None]
+        bones = np.where(use, np.array(self.match_bones(other))[np.where(use, v["bone"], 0)], 0)
+        r = slice(me.start, me.start + me.count)
+        return Part(material, pos[r], normal[r], v["uv"].astype(float), me.tris - me.start, bones, np.where(use, v["weight"], 0).astype(float))
 
     @staticmethod
     def _strip_group(p: Part, tris):

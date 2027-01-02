@@ -6,3 +6,6 @@ dist/
 .DS_Store
 build/
 .pytest_cache/
+/addons/
+/app.json
+/headmorph.log*

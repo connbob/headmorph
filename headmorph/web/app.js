@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "/static/vendor/OrbitControls.js";
+const { painter } = await import(`/static/paint.js${new URL(import.meta.url).search}`);  // never one kept from an older copy
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -9,18 +10,23 @@ async function api(path, opts = {}) {
   const r = await fetch("/api/" + path, opts);
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));
+    if (r.status !== 404) noteTrouble(`${opts.method || "GET"} ${path.split("?")[0]}: ${r.status} ${JSON.stringify(d.detail || "")}`);
     throw Object.assign(new Error(typeof d.detail === "string" ? d.detail : "Something went wrong. Check the headmorph window for details."), { status: r.status });
   }
   return r;
 }
 const getJson = async (p, o) => (await api(p, o)).json();
+const trouble = [];  // for a problem report
+const noteTrouble = (t) => { trouble.push(`${new Date().toLocaleTimeString()} ${t}`.slice(0, 1900)); if (trouble.length > 50) trouble.shift(); };
+addEventListener("error", (e) => noteTrouble(e.error?.stack || e.message));
+addEventListener("unhandledrejection", (e) => noteTrouble(e.reason?.stack || String(e.reason)));
 
 // ---- state
 let info, session, version = -1, hasPhotos = false, baseChosen = false, comparing = false;
 const defaults = { base: "male_07", strength: 1, sliders: {}, even_light: 0.6, detail: 1, grit: 0.35, shine: 0.25, stubble: null, hair: null, iris: null,
   skin: null, outline: 1, tidy: true, depth: 0.5, hair_style: "keep", hair_volume: 1,
   hair_from: "female_04", hair_up: 0, hair_forward: 0, hair_size: 1, smooth: 0.5, rosy: 0, extreme: false,
-  beard: "photo", beard_colour: null, accessories: [], adjust: {}, body: "auto", outfit: "group01" };
+  beard: "photo", beard_colour: null, accessories: [], adjust: {}, body: "auto", outfit: "group01", more_outfits: [], npcs: ["friendly"] };
 let settings = structuredClone(defaults);
 const known = () => JSON.parse(localStorage.getItem("headmorph_ids") || "[]");
 const persist = () => {
@@ -100,10 +106,34 @@ $("layFade").oninput = aim;
 view.addEventListener("wheel", (e) => { if (!lay.on) return; e.preventDefault(); lay.zoom = Math.min(8, Math.max(0.4, lay.zoom * Math.exp(-e.deltaY * 0.001))); aim(); }, { passive: false });
 view.addEventListener("contextmenu", (e) => e.preventDefault());
 function explain() {
+  if (brush.on) return ($("keys").textContent = "Drag on the head to paint. Right-drag to turn it, scroll to zoom.");
   $("keys").textContent = lay.on ? "Drag a dot to move that feature. Drag anywhere else to slide the picture, scroll to zoom."
     : "Drag a dot to move that feature. Right-drag to turn, Shift + right-drag to slide, scroll to zoom.";
 }
-explain();
+
+// ---- painting on the head
+const brush = painter(renderer, {
+  view, eye, parts: () => head.children, place: () => (shown.place ? new THREE.Matrix4().set(...shown.place) : null), said: (t) => hint(t), changed: () => { buttons(); paintShown(); },
+  save: async (part, body, base) => (await getJson(`sessions/${session}/paint/${part}?head=${base}`, { method: "PUT", body })).version,
+  load: (part, base, v) => api(`sessions/${session}/paint/${part}.png?head=${base}&v=${v}`).then((r) => r.blob()).catch(() => null),
+});
+let paintShown = () => {};
+const ring = el("i", { className: "ring", hidden: true }); view.append(ring);
+function paintMode(on) {
+  brush.on = on; $("grips").hidden = on; ring.hidden = true; brush.leave(); hot = null; surface.style.cursor = "";
+  if (on) still();
+  buttons(); explain();
+}
+function still() {  // paint goes on a face at rest
+  expression = null;
+  for (const b of $("bar").children) b.setAttribute("aria-pressed", "false");
+  for (const m of head.children) m.morphTargetInfluences?.fill(0);
+}
+function showRing(x, y) {
+  const r = brush.tool === "picture" ? null : brush.ring(x, y);
+  ring.hidden = !r; surface.style.cursor = r ? "crosshair" : "";
+  if (r) Object.assign(ring.style, { width: `${2 * r}px`, height: `${2 * r}px`, transform: `translate(${x - r}px,${y - r}px)` });
+}
 
 // ---- moving features by hand
 let grips = [], hot = null, held = null, built = {};  // built: the slider values the drawn head was made with
@@ -164,7 +194,11 @@ let slide = null;
 const surface = renderer.domElement;
 view.addEventListener("pointerdown", (e) => {
   if (e.target !== surface) return;
-  const [x, y] = where(e), g = e.button === 0 ? nearest(x, y, e.pointerType === "touch" ? 26 : 15) : null;
+  if (brush.on && e.button === 0) {
+    still();
+    if (brush.down(...where(e))) { e.stopPropagation(); e.preventDefault(); document.activeElement?.blur?.(); surface.setPointerCapture(e.pointerId); return; }
+  }
+  const [x, y] = where(e), g = e.button === 0 && !brush.on ? nearest(x, y, e.pointerType === "touch" ? 26 : 15) : null;
   if (g) {
     e.stopPropagation(); e.preventDefault(); document.activeElement?.blur?.();
     held = { index: grips.indexOf(g), grip: g, x, y, id: e.pointerId, start: Object.fromEntries(Object.keys(g.moves).map((k) => [k, settings.sliders[k] || 0])) };
@@ -176,7 +210,12 @@ view.addEventListener("pointerdown", (e) => {
 }, true);
 view.addEventListener("pointermove", (e) => {
   const [x, y] = where(e);
-  if (held) {
+  if (brush.on && (brush.busy || !e.buttons)) {
+    if (brush.busy) e.stopPropagation();
+    if (e.target !== surface) { ring.hidden = true; brush.leave(); return; }
+    for (const p of brush.busy ? (e.getCoalescedEvents?.() || [e]).slice(-6) : [e]) brush.move(...where(p));
+    showRing(x, y);
+  } else if (held) {
     e.stopPropagation();
     // The smallest slider changes that bring the point under the pointer.
     const P = held.pull, dx = x - held.x, dy = y - held.y, soft = 0.02 * Math.max(...P.map(([, a, b]) => a * a + b * b)) + 1e-6;
@@ -196,9 +235,13 @@ view.addEventListener("pointermove", (e) => {
 }, true);
 for (const n of ["pointerup", "pointercancel"]) view.addEventListener(n, (e) => {
   slide = null;
+  if (brush.busy) { e.stopPropagation(); brush.up(); return; }
   if (!held) return;
   e.stopPropagation(); held = null; hot = null; $("grips").classList.remove("held"); refresh(0);
 }, true);
+
+view.addEventListener("pointerleave", () => { ring.hidden = true; brush.leave(); });
+explain();
 
 let expression = null, expressionOn = {}, exprStart = 0;
 
@@ -226,9 +269,10 @@ function showHead(data) {
     if (p.alpha) mat.side = THREE.DoubleSide;
     if (p.alpha === "cut") mat.alphaTest = 0.5;
     if (p.alpha === "blend") { mat.transparent = true; mat.alphaTest = 0.02; mat.depthWrite = p.kind !== "lens"; }
-    head.add(Object.assign(new THREE.Mesh(g, mat), { name: p.kind, renderOrder: p.kind === "lens" ? 2 : p.alpha === "blend" ? 1 : 0 }));
+    if (p.kind === "face" || p.kind === "scalp") brush.dress(mat, p.name);
+    head.add(Object.assign(new THREE.Mesh(g, mat), { name: p.kind, userData: { part: p.name }, renderOrder: p.kind === "lens" ? 2 : p.alpha === "blend" ? 1 : 0 }));
   }
-  showShine();
+  showShine(); brush.sync(data.paint);
 }
 function showShine() { for (const m of head.children) if (!["eye", "lens"].includes(m.name)) m.material.specularIntensity = m.name === "wear" ? 0.3 : settings.shine; }
 
@@ -238,6 +282,7 @@ function buildBar(names) {
     const b = el("button", { className: "btn", textContent: n });
     b.setAttribute("aria-pressed", "false");
     b.onclick = () => {
+      if (brush.on) openTab("head");
       expression = expression === n ? null : n; exprStart = performance.now();
       for (const o of $("bar").children) o.setAttribute("aria-pressed", String(o.textContent === expression));
     };
@@ -266,7 +311,7 @@ renderer.setAnimationLoop((t) => {
 
 // ---- undo: every change to the settings, with quick ones in a row counted as one
 let past = [], future = [], now = "", touchedAt = 0;
-const buttons = () => { $("undo").disabled = !past.length; $("redo").disabled = !future.length; };
+const buttons = () => { $("undo").disabled = brush.on ? !brush.canUndo : !past.length; $("redo").disabled = brush.on ? !brush.canRedo : !future.length; };
 function note() {
   const s = JSON.stringify(settings), t = performance.now();
   if (s === now) return;
@@ -278,8 +323,8 @@ function step(from, to) {
   to.push(now); now = from.pop(); settings = JSON.parse(now); touchedAt = 0;
   pickBase(settings.base, false); syncers.forEach((f) => f()); buttons(); refresh(0);
 }
-$("undo").onclick = () => step(past, future);
-$("redo").onclick = () => step(future, past);
+$("undo").onclick = () => (brush.on ? brush.undo() : step(past, future));
+$("redo").onclick = () => (brush.on ? brush.redo() : step(future, past));
 addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey) || document.querySelector("dialog[open]") || document.activeElement?.matches("input:not([type=range],[type=checkbox])")) return;
   const k = e.key.toLowerCase();
@@ -301,6 +346,7 @@ async function run() {
   if (busy) { dirty = true; return; }
   busy = true; dirty = false;
   status(head.children.length ? "Updating" : "Building head");
+  await brush.flush();
   const sent = structuredClone(settings);
   try {
     const d = await getJson(`sessions/${session}/preview`, { json: sent });
@@ -371,6 +417,8 @@ async function applyState(s) {
 async function update(promise) { try { await applyState(await promise); } catch (e) { showErrors([{ error: e.message }]); } }
 
 async function upload(files) {
+  const shared = files.find((f) => HEAD.test(f.name));
+  if (shared) return openShared(shared);
   const addons = files.filter((f) => ADDON.test(f.name));
   if (addons.length) importAddon(addons);
   files = files.filter((f) => !ADDON.test(f.name));
@@ -397,7 +445,7 @@ function pickBase(id, byUser = true) {
   settings.base = id; if (byUser) baseChosen = true;
   for (const b of $("bases").children) b.setAttribute("aria-pressed", String(b.dataset.id === id));
 }
-function slider(parent, label, get, set, min, max, step = 0.05, far = null, unit = "%") {  // far: [min, max] while crazy features are on
+function slider(parent, label, get, set, min, max, step = 0.05, far = null, unit = "%", after = refresh) {  // far: [min, max] while crazy features are on
   const input = el("input", { type: "range", min, max, step }), k = unit === "%" ? 100 : 1;
   const box = el("input", { className: "field", inputMode: "decimal", autocomplete: "off", spellcheck: false }), num = el("span", { className: "num" }, box);
   num.dataset.unit = unit;
@@ -408,13 +456,13 @@ function slider(parent, label, get, set, min, max, step = 0.05, far = null, unit
     if (document.activeElement !== box) box.value = write();
   };
   input.setAttribute("aria-label", label); box.setAttribute("aria-label", `${label}, typed`);
-  input.oninput = () => { set(+input.value); show(); refresh(); };
-  const reset = () => { set(+input.dataset.def); box.blur(); show(); refresh(); };
+  input.oninput = () => { set(+input.value); show(); after(); };
+  const reset = () => { set(+input.dataset.def); box.blur(); show(); after(); };
   input.dataset.def = get();
   const put = (v, wait) => {
     const [lo, hi] = range(), c = Math.max(lo, Math.min(hi, v));
     if (c !== v) hint(far && !settings.extreme ? `${label} goes from ${lo * k} to ${hi * k}. Tick “Crazy features” on the Shape tab to go much further.` : `${label} goes from ${+(lo * k).toFixed(1)} to ${+(hi * k).toFixed(1)}.`);
-    set(c); input.value = c; refresh(wait);
+    set(c); input.value = c; after(wait);
   };
   const read = () => { const s = box.value.trim().replace("%", "").replace("cm", "").replace("°", "").replace(",", ".").trim(); return s !== "" && Number.isFinite(+s) ? +s / k : null; };
   box.oninput = () => { const v = read(), [lo, hi] = range(); if (v !== null && v >= lo && v <= hi) put(v, 350); };
@@ -502,7 +550,7 @@ function card(shelf, id, label, title, choose, early = false) {
 }
 
 // ---- things from Garry's Mod addons: one import and one search, for hair, heads, bodies and accessories alike
-const ADDON = /\.(gma|bin|zip)$/i, isAddon = (id) => id.startsWith("addon:");
+const ADDON = /\.(gma|bin|zip)$/i, HEAD = /\.headmorph$/i, isAddon = (id) => id.startsWith("addon:");
 const KIND = { head: ["heads", "head", "bases", "head"], body: ["bodies", "body", "bodies", "head"], hair: ["hairstyles", "hairstyle", "hair", "hair"], wear: ["accessories", "accessory", "wear", "extras"] };  // many, one, where pictures are, tab
 const addons = { mine: [], found: [], on: localStorage.getItem("headmorph_addons") === "1", note: "", said: "", failed: false, reading: false, begun: false, turn: 0, show: [] };
 const about = (id) => shown.names?.[id] || [...addons.mine, ...addons.found].find((h) => `addon:${h.id}` === id);
@@ -633,15 +681,105 @@ function openTab(id) {
   for (const t of $("tabs").children) { const on = t.dataset.tab === id; t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1; }
   for (const p of document.querySelectorAll("[data-page]")) p.hidden = p.dataset.page !== id;
   localStorage.setItem("headmorph_tab", id);
+  if (brush.on !== (id === "paint")) paintMode(id === "paint");
 }
 for (const t of $("tabs").children) t.onclick = () => openTab(t.dataset.tab);
 $("tabs").onkeydown = (e) => {
   const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key], all = [...$("tabs").children];
   if (d) { const t = all.at((all.indexOf(document.activeElement) + d) % all.length); openTab(t.dataset.tab); t.focus(); }
 };
-openTab(["hair", "skin", "shape", "extras"].find((x) => x === localStorage.getItem("headmorph_tab")) || "head");
+openTab(["hair", "skin", "shape", "paint", "extras"].find((x) => x === localStorage.getItem("headmorph_tab")) || "head");
+
+// ---- the Paint tab
+const TOOLS = {  // what each starts with
+  brush: { label: "Brush", icon: "paintbrush", size: 0.5, strength: 0.8, colour: "#a3232f" },
+  freckles: { label: "Freckles", icon: "asterisk_orange", size: 1.8, strength: 0.55, colour: "#7a4526" },
+  scar: { label: "Scar", icon: "cut_red", size: 0.22, strength: 0.85, colour: "#d9a396" },
+  picture: { label: "Tattoo", icon: "picture", size: 2, strength: 0.9, colour: "#27302f" },
+  erase: { label: "Erase", icon: "cross", size: 0.8, strength: 1, colour: "#ffffff" },
+};
+const SWATCHES = ["#1b1a1a", "#f2efe9", "#a3232f", "#c9536b", "#d98a8a", "#6d3b66", "#2f5c8f", "#3f7f86", "#4c5a34", "#7d7348", "#d8a63a", "#7a4526"];
+const heart = (c) => { c.moveTo(256, 470); c.bezierCurveTo(-60, 250, 60, 20, 256, 150); c.bezierCurveTo(452, 20, 572, 250, 256, 470); };
+const poly = (...p) => (c) => { p.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.closePath(); };
+const SHAPES = {
+  Heart: heart,
+  Star: poly(...Array.from({ length: 10 }, (_, i) => { const a = i * Math.PI / 5, r = i % 2 ? 96 : 240; return [256 + r * Math.sin(a), 268 - r * Math.cos(a)]; })),
+  Teardrop: (c) => { c.moveTo(256, 30); c.bezierCurveTo(300, 190, 400, 260, 400, 345); c.arc(256, 345, 144, 0, Math.PI); c.bezierCurveTo(112, 260, 212, 190, 256, 30); },
+  Lightning: poly([300, 16], [110, 290], [236, 290], [190, 496], [402, 200], [272, 200]),
+  Cross: poly([216, 20], [296, 20], [296, 140], [416, 140], [416, 220], [296, 220], [296, 492], [216, 492], [216, 220], [96, 220], [96, 140], [216, 140]),
+  Stripes: (c) => { for (const y of [70, 210, 350]) poly([20, y + 24], [470, y], [492, y + 60], [40, y + 88])(c); },
+};
+const paintTool = { now: "brush", ...JSON.parse(localStorage.getItem("headmorph_paint") || "{}") };
+for (const [k, t] of Object.entries(TOOLS)) paintTool[k] = { size: t.size, strength: t.strength, colour: t.colour, ...paintTool[k] };
+if (!TOOLS[paintTool.now]) paintTool.now = "brush";
+function paintControls(parent) {
+  const own = () => paintTool[paintTool.now], board = document.createElement("canvas"), b = board.getContext("2d");
+  let shape = "Heart", words = "", mine = null;
+  const grid = el("div", { className: "choices" }, ...Object.entries(TOOLS).map(([k, t]) => {
+    const n = el("button", { className: "btn", textContent: t.label }); icon(n, t.icon); n.dataset.id = k;
+    n.onclick = () => { paintTool.now = k; use(); };
+    return n;
+  }));
+  const shapes = el("div", { className: "choices four" }, ...[...Object.keys(SHAPES), "Words", "Your own"].map((k) => {
+    const n = el("button", { className: "btn", textContent: k }); n.dataset.id = k;
+    n.onclick = () => { if (k === "Your own") { file.click(); if (!mine) return; } shape = k; use(); if (k === "Words") text.focus(); };
+    return n;
+  }));
+  const file = el("input", { type: "file", accept: "image/*", hidden: true }), text = el("input", { className: "field", maxLength: 40, placeholder: "Type the words", autocomplete: "off" });
+  text.setAttribute("aria-label", "Words"); text.oninput = () => { words = text.value; use(); };
+  file.onchange = async () => { const im = file.files[0] && await createImageBitmap(file.files[0]).catch(() => null); file.value = ""; if (!im) return hint("That picture could not be read."); mine = im; shape = "Your own"; use(); };
+  const colour = el("input", { type: "color" }), hex = el("input", { className: "field hex", maxLength: 7, spellcheck: false, autocomplete: "off" });
+  colour.setAttribute("aria-label", "Paint colour"); hex.setAttribute("aria-label", "Paint colour, hex code");
+  const dye = (h) => { own().colour = h; use(); };
+  colour.oninput = () => dye(colour.value);
+  hex.oninput = () => { const m = /^#?([0-9a-f]{6})$/i.exec(hex.value.trim()); hex.classList.toggle("wrong", !m); if (m) { own().colour = `#${m[1].toLowerCase()}`; use(false); } };
+  hex.onblur = () => use();
+  const pick = el("button", { className: "btn", textContent: "From a photo" }); pick.onclick = () => openPhoto({ pick: "Paint colour", done: dye });
+  const dyes = el("div", { className: "stack" }, el("div", { className: "row" }, colour, hex, pick), el("div", { className: "dyes" }, ...SWATCHES.map((c) => { const n = el("button", { title: c }); n.style.background = c; n.onclick = () => dye(c); return n; })));
+  const box = el("div", { className: "stack" }), rows = [], row = (...a) => { rows.push(slider(box, ...a, () => use())); return box.lastElementChild; };
+  row("Size", () => own().size * 2, (v) => (own().size = v / 2), 0.1, 12, 0.02, null, "cm");  // across
+  row("Strength", () => own().strength, (v) => (own().strength = v), 0.05, 1, 0.01, null, "%");
+  const soft = row("Soft edge", () => paintTool.soft ?? 0.5, (v) => (paintTool.soft = v), 0, 1, 0.01, null, "%"), turn = row("Turn", () => paintTool.turn ?? 0, (v) => (paintTool.turn = v), -180, 180, 1, null, "°");
+  const both = el("input", { type: "checkbox" }); both.onchange = () => { paintTool.mirror = both.checked; use(); };
+  const clear = el("button", { className: "btn", textContent: "Remove all paint" }); icon(clear, "bin"); clear.onclick = () => brush.clear();
+  parent.append(grid, shapes, text, dyes, box, el("label", { className: "row" }, both, el("span", {}, "Both sides of the face at once")), clear,
+    el("p", { className: "dim", textContent: "Paint stays in place when you change the shape or the base head. It doesn't go on hair that is modelled, hats or glasses." }));
+  document.body.append(file);
+  function stamp() {  // what the tattoo brush puts down
+    brush.tall = 1;
+    if (shape === "Your own") {
+      const k = Math.min(1, 1024 / Math.max(mine.width, mine.height)); board.width = Math.round(mine.width * k); board.height = Math.round(mine.height * k);
+      b.drawImage(mine, 0, 0, board.width, board.height); brush.tall = board.height / board.width;
+    } else if (shape === "Words") {
+      const font = "700 150px Georgia, serif"; b.font = font;
+      board.width = Math.min(2048, Math.max(64, Math.ceil(b.measureText(words).width) + 40)); board.height = 220; brush.tall = board.height / board.width;
+      b.font = font; b.fillStyle = own().colour; b.textBaseline = "middle"; b.textAlign = "center"; b.fillText(words, board.width / 2, 110, board.width - 20);
+    } else { board.width = board.height = 512; b.fillStyle = own().colour; b.beginPath(); SHAPES[shape](b); b.fill(); }
+    brush.picture?.dispose(); brush.picture = null;
+    if (shape === "Words" && !words.trim()) return;
+    const t = (brush.picture = new THREE.CanvasTexture(board)); t.premultiplyAlpha = true; t.anisotropy = 4;
+  }
+  let drawnFor = "";
+  function use(all = true) {
+    const k = paintTool.now, o = own();
+    if (k === "scar") o.size = Math.min(o.size, 1.5);
+    Object.assign(brush, { tool: k, size: o.size, strength: o.strength, soft: paintTool.soft ?? 0.5, colour: hex2rgb(o.colour), turn: paintTool.turn ?? 0, mirror: !!paintTool.mirror, plainMirror: shape === "Words" });
+    const sign = [shape, o.colour, words, mine?.width, mine?.height].join();
+    if (k === "picture" && (sign !== drawnFor || shape === "Your own")) { stamp(); drawnFor = sign; }
+    else if (k !== "picture") { brush.tall = 1; drawnFor = ""; }
+    for (const n of grid.children) n.setAttribute("aria-pressed", String(n.dataset.id === k));
+    for (const n of shapes.children) n.setAttribute("aria-pressed", String(n.dataset.id === shape));
+    shapes.hidden = turn.hidden = k !== "picture"; text.hidden = k !== "picture" || shape !== "Words"; soft.hidden = !["brush", "erase"].includes(k);
+    dyes.hidden = k === "erase" || (k === "picture" && shape === "Your own"); both.checked = !!paintTool.mirror; colour.value = o.colour;
+    if (all) { hex.value = o.colour; hex.classList.remove("wrong"); }
+    rows.forEach((f) => f()); localStorage.setItem("headmorph_paint", JSON.stringify(paintTool));
+  }
+  paintShown = () => { clear.disabled = !brush.any; };
+  use(); paintShown();
+}
 
 const story = (id) => !/^(fe)?male_/.test(id);
+const ownClothes = () => (settings.body === "auto" ? story(settings.base) : !["male", "female"].includes(settings.body));
 function buildControls() {
   $("bases").replaceChildren(...info.bases.map((b) => {
     const n = el("button", { title: b.label }, el("img", { src: `/api/bases/${b.id}.jpg`, alt: b.label, loading: "lazy" }));
@@ -657,7 +795,8 @@ function buildControls() {
     if (isAddon(settings.body) && body.value !== settings.body) { body.append(new Option(about(settings.body)?.label || "From an addon", settings.body)); body.value = settings.body; }
   });
   const outfit = choice($("bodyBox"), "Outfit", "outfit", info.outfits);
-  syncers.push(() => (outfit.hidden = settings.body === "auto" ? story(settings.base) : !["male", "female"].includes(settings.body)));
+  syncers.push(() => (outfit.hidden = ownClothes()));
+  exportChoices();
   $("bodyBox").append(shelf("body", (id) => (settings.body = settings.body === id ? "auto" : id), (id) => id === settings.body));
   $("baseBox").append(shelf("head", (id) => pickBase(id), (id) => id === settings.base));
   // Hair
@@ -696,6 +835,8 @@ function buildControls() {
   }
   syncers.push(slider($("likeness"), "Face", () => settings.strength, (v) => (settings.strength = v), 0, 1.5, 0.05, [0, info.most]));
   add("likeness", "outline", "Skull", 0, 1);
+  // Paint
+  paintControls($("paintBox"));
   // Extras
   accessoryPicker($("wearBox"));
   choice($("beardBox"), "Beard", "beard", info.beards);
@@ -716,17 +857,63 @@ $("phone").onclick = async () => {
   if (r.url) $("phoneOn").querySelector("img").src = r.svg;
   $("phoneDlg").showModal();
 };
-$("openExport").onclick = () => { if ($("name").value.trim()) $("title").value = $("name").value.trim(); $("exportMsg").textContent = ""; $("exportDlg").showModal(); };
+// What else goes into the Garry's Mod export. Kept with the head, so a pack can use it too.
+function exportChoices() {
+  const many = (box, k, options) => box.append(...Object.entries(options).map(([id, label]) => {
+    const c = el("input", { type: "checkbox" }), row = el("label", { className: "row" }, c, el("span", {}, label));
+    c.onchange = () => { settings[k] = Object.keys(options).filter((x) => (x === id ? c.checked : settings[k].includes(x))); syncers.forEach((f) => f()); refresh(0); };
+    syncers.push(() => { const worn = k === "more_outfits" && settings.outfit === id; c.checked = worn || settings[k].includes(id); c.disabled = worn; });
+    return row;
+  }));
+  many($("moreOutfits"), "more_outfits", info.outfits); many($("npcKinds"), "npcs", info.npcs);
+  syncers.push(() => ($("moreBox").hidden = ownClothes()));
+}
+let pack = null;  // ids of saved heads, when several go in one addon
+function openExport(ids = null) {
+  pack = ids; $("exportMsg").textContent = ""; $("exportMsg").style.color = "";
+  for (const n of document.querySelectorAll("#exportDlg .one")) n.hidden = !!pack || (n.id === "moreBox" && ownClothes());
+  $("exportTitle").textContent = pack ? `Export ${pack.length} heads as one addon` : "Export";
+  $("packNote").hidden = !pack; $("credit").hidden = !!pack || !shown.credit;
+  if (!pack) { const n = $("name").value.trim(); if (n) $("title").value = n; else if ($("title").value === "My Heads") $("title").value = "My Head"; } else $("title").value = "My Heads";
+  $("exportDlg").showModal();
+}
+$("openExport").onclick = () => openExport();
+function save(blob, name) { const url = URL.createObjectURL(blob); el("a", { href: url, download: name }).click(); setTimeout(() => URL.revokeObjectURL(url), 10000); }
+const nameOf = (r) => /filename="([^"]+)"/.exec(r.headers.get("content-disposition"))[1];
+function snapshot() {  // the head as it is now, square, for the workshop
+  const size = new THREE.Vector2(), ratio = renderer.getPixelRatio(), c = camera.clone(), out = el("canvas", { width: 512, height: 512 }), g = out.getContext("2d"), sky = g.createLinearGradient(0, 0, 0, 512);
+  renderer.getSize(size); c.clearViewOffset(); c.aspect = 1; c.updateProjectionMatrix();
+  renderer.setPixelRatio(1); renderer.setSize(1024, 1024, false); renderer.render(scene, c);
+  sky.addColorStop(0, "#5f9fd6"); sky.addColorStop(1, "#dbe9ee"); g.fillStyle = sky; g.fillRect(0, 0, 512, 512); g.imageSmoothingQuality = "high"; g.drawImage(renderer.domElement, 0, 0, 512, 512);
+  renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y, false); renderer.render(scene, eye());
+  return out.toDataURL("image/jpeg", 0.92);
+}
+const INSTALLED = "Installed. Restart Garry's Mod, then look under Player Model, or NPCs > Headmorph. Files are in ";
+async function exportPack(target, title, size, msg) {
+  const { id } = await getJson("packs", { json: { ids: pack, title, size, target } });
+  for (;;) {
+    const j = await getJson(`packs/${id}`), left = j.skipped.length ? ` Left out: ${j.skipped.join(" ")}` : "";
+    if (j.state === "failed") throw new Error(j.error);
+    if (j.state === "ready") {
+      if (j.installed) return (msg.textContent = INSTALLED + j.installed + "." + left);
+      const r = await api(`packs/${id}/file`), name = nameOf(r);
+      save(await r.blob(), name); return (msg.textContent = `Downloaded ${name}, with ${j.made} head${j.made === 1 ? "" : "s"}.${left}`);
+    }
+    msg.textContent = `${j.label}, ${Math.min(j.done + 1, j.total)} of ${j.total}`;
+    await new Promise((ok) => setTimeout(ok, 500));
+  }
+}
 for (const b of document.querySelectorAll("[data-target]")) b.onclick = async () => {
   const all = document.querySelectorAll("[data-target]"), msg = $("exportMsg");
   all.forEach((x) => (x.disabled = true)); msg.style.color = ""; msg.textContent = "Exporting";
   try {
-    const r = await api(`sessions/${session}/export`, { json: { settings, title: $("title").value.trim() || "My Head", target: b.dataset.target, size: +$("size").value } });
-    if (b.dataset.target === "install") msg.textContent = `Installed. Restart Garry's Mod, then look under Player Model, or NPCs > Headmorph. Files are in ${(await r.json()).installed}`;
+    await brush.flush();
+    const target = b.dataset.target, title = $("title").value.trim() || (pack ? "My Heads" : "My Head"), size = +$("size").value;
+    if (pack) await exportPack(target, title, size, msg);
     else {
-      const name = /filename="([^"]+)"/.exec(r.headers.get("content-disposition"))[1], url = URL.createObjectURL(await r.blob());
-      el("a", { href: url, download: name }).click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
-      msg.textContent = `Downloaded ${name}.`;
+      const r = await api(`sessions/${session}/export`, { json: { settings, title, target, size, ...(target === "kit" ? { picture: snapshot() } : {}) } });
+      if (target === "install") msg.textContent = INSTALLED + (await r.json()).installed;
+      else { const name = nameOf(r); save(await r.blob(), name); msg.textContent = `Downloaded ${name}.${target === "kit" ? " Open “How to publish.txt” in it for the steps." : ""}`; }
     }
   } catch (e) { msg.style.color = "var(--bad)"; msg.textContent = e.message; }
   all.forEach((x) => (x.disabled = false));
@@ -818,7 +1005,26 @@ $("fresh").onclick = async () => {
   if (!hasPhotos && !$("name").value.trim()) await api(`sessions/${session}`, { method: "DELETE" }).catch(() => {});  // nothing worth keeping
   localStorage.removeItem("headmorph"); location.reload();
 };
+const ticked = new Set();
+function showTicked() { $("packUp").disabled = !ticked.size; $("packUp").lastChild.textContent = ticked.size ? `Export ${ticked.size} as one addon` : "Export ticked as one addon"; }
+$("packUp").onclick = async () => { await brush.flush(); $("libraryDlg").close(); openExport([...ticked]); };
+const headFile = el("input", { type: "file", accept: ".headmorph", hidden: true }); document.body.append(headFile);
+$("openShared").onclick = () => headFile.click();
+headFile.onchange = () => { const f = headFile.files[0]; headFile.value = ""; if (f) openShared(f); };
+async function openShared(f) {
+  const said = (t, bad) => { $("libraryMsg").textContent = t; $("libraryMsg").style.color = bad ? "var(--bad)" : ""; };
+  if (!$("libraryDlg").open) { listHeads(); $("libraryDlg").showModal(); }
+  said(`Opening ${f.name}`);
+  try {
+    const d = new FormData(); d.append("file", f);
+    const r = await getJson("heads", { method: "POST", body: d });
+    localStorage.setItem("headmorph_ids", JSON.stringify([r.id, ...known()]));
+    const lost = [r.missing.length ? `You don't have ${r.missing.join(", or ")}, so the nearest ordinary choice is used. Import the addon and choose it again to get it back.` : "", r.failed ? `${r.failed} of its photos could not be used.` : ""].filter(Boolean).join(" ");
+    said(`${r.name || "The head"} is in your list now. ${lost}`); listHeads();
+  } catch (e) { said(`${f.name}: ${e.message}`, true); }
+}
 async function listHeads() {
+  showTicked();
   const all = await getJson(`library?ids=${known().join(",")}`).catch(() => []);
   $("heads").replaceChildren(...all.map((h) => {
     const button = (text, act) => { const b = el("button", { className: "btn", textContent: text }); b.onclick = () => act(b); return b; };
@@ -826,23 +1032,56 @@ async function listHeads() {
     const open = button(current ? "Open now" : "Open", () => goTo(h.id)); open.disabled = current;
     const remove = button("Delete", async (b) => {
       if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Delete for good?"; setTimeout(() => { b.dataset.sure = ""; b.textContent = "Delete"; }, 4000); return; }
-      await api(`sessions/${h.id}`, { method: "DELETE" });
+      await api(`sessions/${h.id}`, { method: "DELETE" }); ticked.delete(h.id);
       if (current) { localStorage.removeItem("headmorph"); location.reload(); } else listHeads();
     });
     const when = new Date(h.changed * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-    return el("li", {}, el("img", { src: h.cover ? `/api/sessions/${h.id}/photos/${h.cover}.jpg` : `/api/bases/${h.base}.jpg`, alt: "", loading: "lazy" }),
+    const tickBox = el("input", { type: "checkbox", checked: ticked.has(h.id) }); tickBox.setAttribute("aria-label", `Include ${h.name || "this head"} in an addon`);
+    tickBox.onchange = () => {
+      if (tickBox.checked && ticked.size >= info.most_pack) { tickBox.checked = false; $("libraryMsg").textContent = `An addon can hold up to ${info.most_pack} heads.`; return; }
+      ticked[tickBox.checked ? "add" : "delete"](h.id); showTicked();
+    };
+    const give = button("Share", async () => {
+      $("libraryMsg").style.color = "";
+      try { await brush.flush(); const r = await api(`sessions/${h.id}/share`), name = nameOf(r); save(await r.blob(), name); $("libraryMsg").textContent = `Saved ${name}.${h.photos ? " It has the photos in it, so only send it to people you trust." : ""}`; }
+      catch (e) { $("libraryMsg").textContent = e.message; }
+    });
+    give.title = "Save this head as a file that someone else can open and change";
+    return el("li", {}, tickBox, el("img", { src: h.cover ? `/api/sessions/${h.id}/photos/${h.cover}.jpg` : `/api/bases/${h.base}.jpg`, alt: "", loading: "lazy" }),
       el("div", { className: "grow" }, el("div", { className: "name", textContent: h.name || "Unnamed head" }),
         el("div", { className: "dim", textContent: `${h.photos} photo${h.photos === 1 ? "" : "s"}, ${when}` })),
-      open, button("Duplicate", async () => { const d = await getJson(`sessions/${h.id}/duplicate`, { method: "POST" }); localStorage.setItem("headmorph_ids", JSON.stringify([d.id, ...known()])); listHeads(); }), remove);
+      open, give, button("Duplicate", async () => { const d = await getJson(`sessions/${h.id}/duplicate`, { method: "POST" }); localStorage.setItem("headmorph_ids", JSON.stringify([d.id, ...known()])); listHeads(); }), remove);
   }));
   if (!all.length) $("heads").append(el("li", { className: "dim", textContent: "Nothing saved yet. Add a photo to start a head." }));
 }
-$("library").onclick = () => { listHeads(); $("libraryDlg").showModal(); };
+$("library").onclick = () => { $("libraryMsg").textContent = ""; listHeads(); $("libraryDlg").showModal(); };
+
+// ---- help: a newer version, and problem reports
+function showUpdate(u) {
+  $("update").hidden = !u.newer; $("update").href = $("updateLink").href = u.page; $("updateLink").hidden = !u.newer; $("updateText").textContent = u.newer ? `Get version ${u.newer}` : "";
+  $("updateOn").checked = u.on;
+  $("updateSaid").textContent = u.newer ? `Version ${u.newer} is out. You have ${u.version}. Your heads and settings are kept when you move to it.` : u.problem || "";
+}
+$("help").onclick = () => { $("reportMsg").textContent = ""; $("reportPhotos").checked = false; $("helpDlg").showModal(); };
+$("updateOn").onchange = async () => showUpdate(await getJson("updates", { json: { on: $("updateOn").checked } }));
+$("updateNow").onclick = async () => {
+  $("updateNow").disabled = true; $("updateSaid").textContent = "Checking";
+  try { const u = await getJson("updates", { json: { now: true } }); showUpdate(u); if (!u.newer && !u.problem) $("updateSaid").textContent = "You have the latest version."; } catch (e) { $("updateSaid").textContent = e.message; }
+  $("updateNow").disabled = false;
+};
+$("reportSave").onclick = async () => {
+  try {
+    const r = await api("report", { json: { note: $("reportNote").value, errors: trouble, session: session || null, photos: $("reportPhotos").checked } }), name = nameOf(r);
+    save(await r.blob(), name); $("reportMsg").textContent = `Saved ${name}.`;
+  } catch (e) { $("reportMsg").textContent = e.message; }
+};
 
 // ---- start
 (async () => {
   try {
     info = await getJson("info");
+    $("updateBox").hidden = !info.local;
+    if (info.local) getJson("updates", { json: {} }).then(showUpdate).catch(() => {});
     if (info.problem) return status(info.problem, true);
     const saved = JSON.parse(localStorage.getItem("headmorph") || "null");
     let s = null;

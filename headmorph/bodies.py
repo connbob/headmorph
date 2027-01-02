@@ -5,7 +5,7 @@ relative to its own bones, and the neck is eased to the width and length the new
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 import numpy as np
@@ -262,17 +262,32 @@ class Placed:
     keep: list[int]  # meshes of the head model to carry over
     neck: tuple | None  # filler for heads that stop short: positions, normals, uv, triangles, texture
     lining: tuple | None = None  # the same, for the space between the neck and a wide collar
+    fills: list = field(default_factory=list)  # both of those for every collar it was fitted to
 
 
-def place(head, src: Base, warped, dst: Base, collar: Base) -> Placed:
-    """src: the head's game model; warped: its finished vertices there; collar: the model whose clothes it wears."""
+def choices(key: str, body, outfits) -> list[tuple[str, Look]]:
+    """The outfits one player model can carry, each with its files. Empty if this body only has its own clothes."""
+    if (body if body != "auto" else "male" if base_mod.is_citizen(key) else key) not in ("male", "female"):
+        return []
+    return [(o, look) for o in dict.fromkeys(outfits) if (look := choose(key, body, o, "player"))]
+
+
+def place(head, src: Base, warped, dst: Base, collar: Base, others=()) -> Placed:
+    """src: the head's game model; warped: its finished vertices there; collar: the model whose clothes it wears.
+    others: more collars the same neck has to fit inside."""
     pos, turn = pose(src.mdl, dst.mdl, warped)
     G = head_shift(src.mdl, dst.mdl)
     chin = from_face([[0, head.warp.chin_y - 0.8, 0]], src.origin)[0]
-    pos = ease_neck(pos, src, dst, collar, float((G @ [*chin, 1])[2]))
+    z = float((G @ [*chin, 1])[2])
+    fits = [ease_neck(pos, src, dst, c, z) for c in (collar, *others)]
+    pos = fits[0]
+    if others:  # each point goes as far in as the tightest collar needs; wider ones get a lining
+        x, y = dst.mdl.bone_to_pose[dst.mdl.bone_names.index("ValveBiped.Bip01_Neck1")][:2, 3]
+        r = np.stack([np.hypot(f[:, 0] - x, f[:, 1] - y + 0.6) for f in fits])
+        pos = np.stack(fits)[r.argmin(0), np.arange(len(pos))]
     keep = [i for i, k in enumerate(src.kinds) if k not in ("body", "glasses") and k not in head.hidden and len(src.mdl.meshes[i].tris)]
-    neck = _sleeve(pos, src, dst, collar, float((G @ [*from_face([[0, head.warp.chin_y, 0]], src.origin)[0], 1])[2]), head.warp.dome,
-                   _outside(head, src, pos, G, collar, dst))
+    top = float((G @ [*from_face([[0, head.warp.chin_y, 0]], src.origin)[0], 1])[2])
+    necks = [_sleeve(pos, src, dst, c, top, head.warp.dome, _outside(head, src, pos, G, c, dst)) for c in (collar, *others)]
     dome = head.warp.dome
     if dome is not None and dome.nape:  # the old nape stays well below its cover, whatever the collar does to both
         f = np.unique(src.face.tris)
@@ -280,8 +295,11 @@ def place(head, src: Base, warped, dst: Base, collar: Base) -> Placed:
         az, u = dome.place(n)
         pos[f, 1] -= 0.6 * wear.conform_step(*np.radians([116, 136]), np.abs(az)) * wear.conform_step(0.85, 1.0, u)  # but not the ears
     normal = np.einsum("nij,nj->ni", turn, _up(head.normal))
-    neck = _blend(_within(neck, head, src, G), head, pos, normal, dst, collar)
-    return Placed(dst, pos, turn, G, keep, neck, _lining(pos, src, dst, collar, neck, float((G @ [*chin, 1])[2])))
+    fills = []
+    for c, neck in zip((collar, *others), necks):
+        neck = _blend(_within(neck, head, src, G), head, pos, normal, dst, c)
+        fills.append((neck, _lining(pos, src, dst, c, neck, z)))
+    return Placed(dst, pos, turn, G, keep, *fills[0], fills)
 
 
 def _outside(head, src: Base, pos, G, collar: Base, dst: Base):

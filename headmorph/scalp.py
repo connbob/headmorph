@@ -205,8 +205,12 @@ def iron(b, pos, normal, dome):
     r = np.linalg.norm(d, axis=1)
     n = d / r[:, None]
     az, u = dome.place(n)
-    k = conform_step(*np.radians([28, 45]), np.abs(az)) * conform_step(*np.radians([112, 100]), np.abs(az)) * conform_step(1.8, 1.5, u)
-    k *= conform_step(-3.0, -1.0, x[:, 1] - dome.L[[234, 454], 1].mean())  # not the neck below the ears
+    if dome.earless:
+        k = conform_step(*np.radians([28, 45]), np.abs(az)) * conform_step(*np.radians([112, 100]), np.abs(az)) * conform_step(1.8, 1.5, u)
+        k *= conform_step(-3.0, -1.0, x[:, 1] - dome.L[[234, 454], 1].mean())  # not the neck below the ears
+    else:  # a fringe that is part of the face leaves a step across the forehead
+        k = conform_step(*np.radians([82, 68]), np.abs(az)) * conform_step(1.7, 1.45, u) * (1 - wear._ear_zone(x, dome.L))
+        k *= conform_step(-0.5, 0.8, x[:, 1] - dome.L[[33, 263], 1].mean())
     for reach, m in _MARKS.items():
         k *= conform_step(reach, reach * 1.8, cKDTree(dome.L[m]).query(x)[0])
     on = np.flatnonzero(k > 0)
@@ -311,6 +315,8 @@ def clean(img, P, inside, dome, spread):
     marks = np.ones(len(flat), np.float32)
     for reach, ids in _MARKS.items():
         marks *= conform_step(reach * 0.8, reach * 1.2, cKDTree(L[ids]).query(flat)[0])
+    # A lock lying right behind the brow's tail, where the eye socket is taken to end.
+    past = conform_step(0.7, 1.1, np.minimum(L[300, 2], L[70, 2]) - P[..., 2]) * conform_step(0.3, 0.8, P[..., 1] - L[[33, 263], 1].mean())
     high = conform_step(2.1, 1.8, u) * conform_step(L[4, 1], L[4, 1] + 2.5, P[..., 1])  # stray hair: temples, forehead and beside the eyes
     if dome.earless:  # the shadow painted under hanging hair
         high = np.maximum(high, conform_step(*np.radians([48, 60]), az) * conform_step(0.5, -1.5, P[..., 1] - L[[234, 454], 1].mean()))
@@ -323,7 +329,7 @@ def clean(img, P, inside, dome, spread):
     else:
         hung = conform_step(*np.radians([74, 86]), az) * conform_step(-0.5, -2.5, P[..., 1] - L[[234, 454], 1].mean())  # painted hair below the ears
         nape, ears = np.maximum(np.maximum(nape, hung), conform_step(0.0, 0.3, ears)), 0 * ears
-    k = np.maximum(np.maximum(band, nape), np.clip(1.4 * dirt, 0, 1) * (1 - wear.sockets(P, L))) * (1 - ears) * inside
+    k = np.maximum(np.maximum(band, nape), np.clip(1.4 * dirt, 0, 1) * (1 - wear.sockets(P, L) * (1 - past))) * (1 - ears) * inside
     soft = raster.blur(inside.astype(np.float32), size / 250)  # islands of the texture must not fade out at their own edges
     k = np.clip(raster.blur(k.astype(np.float32), size / 250) / np.maximum(soft, 0.1), 0, 1)[..., None]
     fine = img / np.maximum(raster.blur(img, size / 300), 0.02) - 1

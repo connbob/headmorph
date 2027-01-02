@@ -252,7 +252,7 @@ def build(head: Head, title: str) -> dict[str, bytes]:
     shapes = morphs(head)
 
     face = m.meshes[head.base.face_mesh]
-    wanted = [("face", face, uv, head.face_tex[..., :3])]
+    wanted = [("face", face, uv, head.painted_face()[..., :3])]
     for i, me in enumerate(m.meshes):
         if "mouth" in head.base.material(me).lower() and i in head.base.textures:
             wanted.append(("mouth", me, uv, head.base.textures[i][..., :3]))
@@ -276,7 +276,7 @@ def build(head: Head, title: str) -> dict[str, bytes]:
                                {"head": np.ones(len(q))}, {}))
         remaps[mat] = f"{folder}/{e.name}.vmat"
         if e.look == "skin":  # the same finish as the face beside it
-            files[f"{folder}/{e.name}_color.png"] = _png(e.texture[..., :3])
+            files[f"{folder}/{e.name}_color.png"] = _png(head.painted(e)[..., :3])
             rough = 1 - head.settings.shine * 0.4
             files[f"{folder}/{e.name}_rough.png"] = _png(np.full((16, 16, 3), rough, np.float32))
             files[f"{folder}/{e.name}.vmat"] = _vmat("skin", {

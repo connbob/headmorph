@@ -12,13 +12,15 @@ your browser.
 - The game's own hairstyles and beards in any colour, plus hats and glasses.
 - Heads, bodies, hair and accessories from addons you already have.
 - Sliders, or dots you drag on the face itself.
-- Exports a player model, NPC and first-person hands for Garry's Mod, or a head for s&box.
+- Scars, freckles, makeup and tattoos painted straight onto the head.
+- Exports a player model, NPCs and first-person hands for Garry's Mod, or a head for s&box. One player model can carry
+  several outfits, and one addon can hold up to 24 heads.
 
 ## Download
 
 You need 64-bit Windows and Garry's Mod installed through Steam.
 
-1. Get `headmorph-0.6.1.zip` from [Releases](https://github.com/connbob/headmorph/releases) (about 210 MB).
+1. Get `headmorph-0.7.0.zip` from [Releases](https://github.com/connbob/headmorph/releases) (about 210 MB).
 2. Extract the whole zip. It won't run from inside it.
 3. Double-click `headmorph.cmd`, choose who can connect, and press **Start**. The app opens in your browser.
 
@@ -57,6 +59,10 @@ lined where it is too wide.
 
 ![One head as it comes, with a heavy jaw, with a thin face, and with an enormous chin and nose](docs/sliders.jpg)
 
+**Paint.** Drawn on the head in the app, and part of the texture in both games.
+
+![The Paint tab beside a bald head with a scar, freckles, eye shadow and a star on the forehead](docs/paint.jpg)
+
 | Shape | Accessories |
 |---|---|
 | ![Shape sliders beside a head with dots on its features](docs/shape.jpg) | ![The accessory pictures and sliders](docs/extras.jpg) |
@@ -85,11 +91,23 @@ lined where it is too wide.
 - **Sliders:** drag them, or type a percentage. Tick **Crazy features** at the top of **Shape** to go far past the usual limits.
 - **Overlay photo** lays a see-through photo over the head from the same angle, so you can line the head up with it.
 - **Touch up** on a photo paints over anything that shouldn't end up on the skin.
+- **Paint:** open the **Paint** tab and drag on the head. There is a brush, freckles, scars, an eraser, and tattoos from a few
+  shapes, your own words or a picture file. **Undo** works there too. Paint stays in place when you change the shape or the base
+  head. It goes on skin only, not on modelled hair, hats or glasses.
 - **Saved heads:** heads save themselves as you work. **New head** starts another one and keeps the last.
+- **Share a head:** under **Saved heads**, **Share** saves a `.headmorph` file. Someone else can open it with **Open a shared
+  head**, or drop it on the page, and carry on editing. It has the photos in it, so only send it to people you trust. Anything
+  from an addon isn't included: they need the same addon.
+- **Several heads in one addon:** tick them under **Saved heads**, then press **Export ticked as one addon**.
+- **Outfits and NPCs:** in **Export**, tick the outfits to change into and the kinds of NPC you want: friendly, armed, medic,
+  hostile, or hostile with a crowbar. In the game, the outfits are on a slider under **Player Model**.
+- **Steam Workshop:** the Workshop kit has the addon, a picture, a description and the steps to publish it, with the authors to ask
+  first if you used their addons. headmorph itself never publishes anything.
+- **Something wrong?** **Help** saves a problem report to send on, with your name, folders and photos left out.
 
 | Export | What you get |
 |---|---|
-| Garry's Mod | Player model with matching first-person hands, and an NPC, with Valve's rig, flexes, lip-sync and hitboxes intact. No `studiomdl` needed. |
+| Garry's Mod | Player model with matching first-person hands, and NPCs, with Valve's rig, flexes, lip-sync and hitboxes intact. No `studiomdl` needed. |
 | s&box | FBX with ARKit-style morphs, hair and glasses, `.vmdl`, materials, and a `.clothing` item that replaces the Human's head. |
 
 Each photo has two switches. **Shape** uses it for the 3D fit; **Skin** uses it for the texture. Turn Skin off for a
@@ -99,6 +117,7 @@ photo with bad lighting or glasses, for example.
 
 - NPCs of story characters use a citizen's skeleton wearing the character's clothes.
 - In s&box long hair is fixed to the head, so it doesn't rest on the shoulders or swing.
+- Outfits to change into work on the citizen bodies only, not on story characters or bodies from addons.
 - Heads on a different body can show a join on the neck. On Alyx's body it is easy to see, because she has a bare throat cut
   to fit her own jaw.
 - Mossman, Female 06 and Female 07 have no full ears under their hair, so they borrow a pair when it is taken off.
@@ -132,6 +151,7 @@ The first run spends a few seconds drawing pictures of the 26 base heads. If Ste
    are refitted to it (`scalp.py`, `beards.py`, `accessories.py`). Addons are read by `addon_parts.py`.
 7. The head is fitted to the chosen body (`bodies.py`). The compiled MDL, VVD and VTX are patched directly
    (`source/mdl.py`), or written as FBX (`fbx.py`).
+8. Paint is kept as a see-through layer over the finished skin (`paint.py`, `web/paint.js`).
 
 It takes a few seconds on the processor, so no particular graphics card is needed.
 
@@ -139,6 +159,9 @@ It takes a few seconds on the processor, so no particular graphics card is neede
 
 Photos stay on the computer running headmorph, in `projects/` (or the data folder above); deleting a head
 under **Saved heads** deletes them. Other devices only see heads whose private link they already have.
+
+When the app opens it asks GitHub for the number of the latest version, at most twice a day. Nothing about you or your heads is
+sent, and you can turn it off under **Help**. Nothing else goes online.
 
 With network access on, anyone who has the link can use the app, over plain HTTP, so use it on networks you trust. To
 reach it from outside, put it behind something that adds HTTPS, such as Tailscale, instead of opening a port on your

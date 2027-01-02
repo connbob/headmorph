@@ -14,6 +14,8 @@
     <h1><img class="logo" src="/favicon.ico" alt=""> headmorph <small>version {build}</small></h1>
     <input class="field name" id="name" maxlength="48" placeholder="Unnamed head" aria-label="Name of this head" autocomplete="off">
     <span class="sp"></span>
+    <a class="btn main" id="update" target="_blank" rel="noopener" hidden><span id="updateText"></span></a>
+    <button class="btn" id="help" data-icon="help">Help</button>
     <button class="btn" id="library" data-icon="folder">Saved heads</button>
     <button class="btn" id="fresh" data-icon="page_white_add">New head</button>
     <button class="btn main" id="openExport" data-icon="disk" disabled>Export</button>
@@ -62,6 +64,7 @@
       <button class="tab" role="tab" data-tab="hair" data-icon="cut">Hair</button>
       <button class="tab" role="tab" data-tab="skin" data-icon="palette">Skin</button>
       <button class="tab" role="tab" data-tab="shape" data-icon="shape_handles">Shape</button>
+      <button class="tab" role="tab" data-tab="paint" data-icon="paintbrush">Paint</button>
       <button class="tab" role="tab" data-tab="extras" data-icon="eye">Extras</button>
     </div>
     <div class="sheet" data-page="head" role="tabpanel">
@@ -84,6 +87,9 @@
       <div class="stack crazy" id="crazy"></div>
       <details class="cat" open><summary>Face</summary><div class="stack" id="shape"></div></details>
       <details class="cat" open><summary>Head, ears and neck</summary><div class="stack" id="skull"></div></details>
+    </div>
+    <div class="sheet" data-page="paint" role="tabpanel" hidden>
+      <details class="cat" open><summary>Paint on the head</summary><div class="stack" id="paintBox"></div></details>
     </div>
     <div class="sheet" data-page="extras" role="tabpanel" hidden>
       <details class="cat" open><summary>Accessories</summary><div class="stack" id="wearBox"></div></details>
@@ -110,10 +116,18 @@
   <label class="stack">Name<input class="field" id="title" maxlength="48" value="My Head" autocomplete="off"></label>
   <label class="stack">Face texture<select class="field" id="size">
     <option value="512">512, same as HL2</option><option value="1024" selected>1024</option><option value="2048">2048</option></select></label>
+  <p id="packNote" class="dim" hidden>Each head goes in as you last left it, with its own outfits and NPCs. To change those, open the head and look under Export.</p>
+  <details class="cat one" id="moreBox"><summary>Outfits to change into</summary><div class="stack">
+    <p class="dim">In the game, switch between them with the slider under Player Model. Each one makes the addon bigger.</p>
+    <div class="ticks" id="moreOutfits"></div></div></details>
+  <details class="cat one"><summary>NPCs</summary><div class="stack">
+    <p class="dim">What to list under NPCs &gt; Headmorph. Untick them all for a player model only.</p>
+    <div class="ticks" id="npcKinds"></div></div></details>
   <button class="btn main" data-target="install" id="install">Install in Garry's Mod on this computer</button>
   <button class="btn" data-target="gma">Download .gma for Garry's Mod</button>
   <button class="btn" data-target="gmod">Download Garry's Mod addon folder (.zip)</button>
-  <button class="btn" data-target="sbox">Download for s&amp;box (.zip)</button>
+  <button class="btn" data-target="kit" title="Nothing is published. You get the addon, a picture, a description and the steps to follow.">Download Steam Workshop kit (.zip)</button>
+  <button class="btn one" data-target="sbox">Download for s&amp;box (.zip)</button>
   <p id="credit" class="dim" hidden></p>
   <p id="exportMsg" role="status"></p>
   <form method="dialog"><button class="btn">Close</button></form>
@@ -133,7 +147,26 @@
 
 <dialog id="libraryDlg" class="wide" aria-labelledby="libraryTitle"><div class="title"><h2 id="libraryTitle">Saved heads</h2><button class="shut" aria-label="Close">×</button></div><div class="stack">
   <p class="dim">Heads save themselves as you work. Photos stay on the computer running headmorph.</p>
+  <div class="row wrap"><button class="btn" id="openShared" data-icon="folder_user">Open a shared head</button><button class="btn" id="packUp" data-icon="package" disabled>Export ticked as one addon</button></div>
+  <p id="libraryMsg" role="status"></p>
   <ul class="heads" id="heads"></ul>
+  <form method="dialog"><button class="btn">Close</button></form>
+</div></dialog>
+<dialog id="helpDlg" aria-labelledby="helpTitle"><div class="title"><h2 id="helpTitle">Help</h2><button class="shut" aria-label="Close">×</button></div><div class="stack">
+  <div class="stack" id="updateBox">
+    <h2>Version {build}</h2>
+    <p id="updateSaid" role="status"></p>
+    <a id="updateLink" target="_blank" rel="noopener" hidden>Open the download page</a>
+    <label class="row"><input type="checkbox" id="updateOn"><span>Tell me when there's a newer version</span></label>
+    <p class="dim">This asks GitHub for the latest version number. Nothing about you or your heads is sent.</p>
+    <button class="btn" id="updateNow">Check now</button>
+  </div>
+  <h2>Report a problem</h2>
+  <label class="stack">What went wrong?<textarea class="field" id="reportNote" rows="4" maxlength="4000"></textarea></label>
+  <label class="row"><input type="checkbox" id="reportPhotos"><span>Include this head's photos</span></label>
+  <button class="btn" id="reportSave" data-icon="page_white_zip">Save report</button>
+  <p class="dim">This saves a file with the version, this head's settings and the log. Your name and folders are taken out. Nothing is sent: pass the file on yourself, to whoever is helping or at <a href="https://github.com/connbob/headmorph/issues" target="_blank" rel="noopener">the project's issues page</a>. That page is public, so leave photos out if you post it there.</p>
+  <p id="reportMsg" role="status"></p>
   <form method="dialog"><button class="btn">Close</button></form>
 </div></dialog>
 <script type="module" src="/static/app.js?v={build}"></script>

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import accessories, addon_parts, base, bodies, conform, eyes, fit, landmarks, morph, scalp, texture, wear
+from . import accessories, addon_parts, base, bodies, conform, eyes, fit, landmarks, morph, paint, scalp, texture, wear
 
 FACE_PX = 1100  # photos are reduced so the face is about this many pixels across
 
@@ -98,6 +98,14 @@ class Head:
     relief: np.ndarray | None = None  # normal map for the face
     credits: list = field(default_factory=list)  # addons that parts of this head come from
     matched: str = ""  # hairstyle picked to match the photos
+    paint: dict = field(default_factory=dict)  # laid over the skin by hand, see `paint`. Only for what is exported or drawn.
+
+    def painted_face(self):
+        return paint.over(self.face_tex, self.paint.get("face"))
+
+    def painted(self, e: wear.Extra):
+        """The texture of one of `extras`, with any paint on it."""
+        return paint.over(e.texture, self.paint.get(e.name) if e.look == "skin" else None)
 
     def tinted(self, i):
         """Valve's modelled hair in the chosen colour, or None to leave it alone."""
@@ -206,7 +214,7 @@ def make(face: fit.Face | None, photos: list[texture.Photo], st: Settings, size=
                     dome.side = (84, 104)
             warp.dome = dome
             pos = morph.cover(b, warp, pos)
-            if dome.earless:
+            if bare:
                 pos, normal = scalp.iron(b, pos, normal, dome)
         return warp, pos, normal, jac, pos - lids  # last: with the eyelids as they were, which is how photos see them
 
@@ -219,7 +227,7 @@ def make(face: fit.Face | None, photos: list[texture.Photo], st: Settings, size=
     hair = st.hair or found or (borrowed and borrowed.colour()) or (0.16, 0.11, 0.08)
     look = (st.hair_style, borrowed and st.hair_from, found, st.beard, hair, st.hair, st.even_light, st.detail, st.grit, st.stubble, st.tidy, st.skin, st.smooth, st.rosy, st.beard_colour, size)
 
-    def paint():
+    def skin():
         tex, cmap = texture.build(b, warp, plain, normal, photos, size, st.even_light, st.detail, st.grit, st.hair,
                                   st.stubble, st.hair_style, st.beard, hair, st.tidy, st.skin, st.smooth, st.rosy, st.beard_colour)
         bumpy = st.depth > 0 and (photos or st.beard not in ("photo", "none"))
@@ -236,7 +244,7 @@ def make(face: fit.Face | None, photos: list[texture.Photo], st: Settings, size=
                 tex = np.dstack([tex[..., :3] + (c - tex[..., :3]) * (a * (ids >= 0))[..., None], tex[..., 3]]).astype(np.float32)
         return tex, cmap, texture.relief(tex, st.depth) if bumpy else None, top
 
-    tex, cmap, relief, top = stage(("skin", look, st.depth), [pos, *pixels], paint)
+    tex, cmap, relief, top = stage(("skin", look, st.depth), [pos, *pixels], skin)
     iris = np.array(st.iris) if st.iris else texture.iris_colour(photos)
     extras = dress(b, warp, pos, st, found, borrowed, glasses)
     if top is not None and (warp.hats or warp.masks):
