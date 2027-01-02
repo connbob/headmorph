@@ -80,5 +80,5 @@ def test_a_buzz_cut_stops_at_one_hairline_on_the_skin_and_on_the_smooth_top():
     P = texture.raster.interpolate(ids, bary, b.face.tris, buzz.pos)
     _, u = buzz.warp.dome.place(scalp._unit(P - scalp.CENTRE))
     change = np.abs(buzz.face_tex[..., :3] - bald.face_tex[..., :3]).max(-1)
-    assert change[(ids >= 0) & (u > 1.03)].max() < 0.02  # no hair painted below the line the cap stops at
+    assert change[(ids >= 0) & (u > 1.012)].max() < 0.02  # no hair painted below the line the cap stops at
     assert np.median(change[(ids >= 0) & (u < 0.85)]) > 0.1
