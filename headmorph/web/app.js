@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "/static/vendor/OrbitControls.js";
-const { painter } = await import(`/static/paint.js${new URL(import.meta.url).search}`);  // never one kept from an older copy
+const [{ painter }, { wholeBody }, { flatView }] = await Promise.all(["paint", "body", "flat"].map((n) => import(`/static/${n}.js${new URL(import.meta.url).search}`)));  // never ones kept from an older copy
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -48,18 +48,21 @@ orbit.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT:
 // The middle of the head. Another body may hold it higher, lower or further forward than its own.
 const middle = () => { const p = new THREE.Vector3(0, -2.5, -4); return shown.place ? p.applyMatrix4(new THREE.Matrix4().set(...shown.place)) : p; };
 let centred = middle();
+const whole = wholeBody({ button: $("whole"), orbit, camera, view, parts: () => head.children,
+  sides: () => ["--l", "--r"].map((n) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(n)) || 0),
+  before: () => lay.on && (setLay(false), true), changed: () => { lookAhead(); paintShown(); if (whole.on) refresh(0); } });
 function lookAhead() {  // straight on, dropping any movement that was still dying down
   orbit.enableDamping = false; orbit.update();
-  centred = middle(); orbit.target.copy(centred); camera.position.copy(centred).add(new THREE.Vector3(0, 1.5, 90)); camera.zoom = 1; camera.updateProjectionMatrix();
+  centred = middle(); const [at, far] = whole.frame(centred, 90); orbit.target.copy(at); camera.position.copy(at).add(new THREE.Vector3(0, 1.5, far)); camera.zoom = 1; camera.updateProjectionMatrix();
   orbit.update(); orbit.enableDamping = true;
 }
 function follow() { const m = middle(), d = m.clone().sub(centred); if (d.length() < 0.05) return; centred = m; orbit.target.add(d); camera.position.add(d); }
-lookAhead();
 $("home").onclick = () => { lookAhead(); lay.zoom = 1; lay.dx = lay.dy = 0; aim(); };
 scene.add(new THREE.HemisphereLight(0xdfe8ee, 0x55503f, 1.7));
 const key = new THREE.DirectionalLight(0xfff1dc, 2.3); key.position.set(-35, 45, 70); scene.add(key);
 const rim = new THREE.DirectionalLight(0xa8c4dd, 1.3); rim.position.set(50, 25, -50); scene.add(rim);
 const head = new THREE.Group(); scene.add(head);
+lookAhead();
 new ResizeObserver(() => {
   const { clientWidth: w, clientHeight: h } = view;
   const css = getComputedStyle(document.documentElement), px = (n) => parseFloat(css.getPropertyValue(n)) || 0;
@@ -106,7 +109,7 @@ $("layFade").oninput = aim;
 view.addEventListener("wheel", (e) => { if (!lay.on) return; e.preventDefault(); lay.zoom = Math.min(8, Math.max(0.4, lay.zoom * Math.exp(-e.deltaY * 0.001))); aim(); }, { passive: false });
 view.addEventListener("contextmenu", (e) => e.preventDefault());
 function explain() {
-  if (brush.on) return ($("keys").textContent = "Drag on the head to paint. Right-drag to turn it, scroll to zoom.");
+  if (brush.on) return ($("keys").textContent = "Drag on the head or body to paint. Right-drag to turn, Shift + right-drag to slide, scroll to zoom.");
   $("keys").textContent = lay.on ? "Drag a dot to move that feature. Drag anywhere else to slide the picture, scroll to zoom."
     : "Drag a dot to move that feature. Right-drag to turn, Shift + right-drag to slide, scroll to zoom.";
 }
@@ -129,9 +132,18 @@ function still() {  // paint goes on a face at rest
   for (const b of $("bar").children) b.setAttribute("aria-pressed", "false");
   for (const m of head.children) m.morphTargetInfluences?.fill(0);
 }
+const flat = flatView(renderer, { brush, el, still, parts: () => head.children, mark: markAt, save: (b, n) => save(b, n), changed: () => { paintShown(); if (flat.on) refresh(0); } });
+function markAt(hit) {  // where the brush is on the model, while it is over the flat picture
+  ring.hidden = !hit || brush.tool === "picture"; if (ring.hidden) return;
+  const [x, y] = onScreen(hit.at), front = brush.touch(x, y);
+  drawRing(x, y, brush.across(hit)); ring.classList.toggle("behind", !front || front.at.distanceTo(hit.at) > 1.5);
+}
 function showRing(x, y) {
-  const r = brush.tool === "picture" ? null : brush.ring(x, y);
-  ring.hidden = !r; surface.style.cursor = r ? "crosshair" : "";
+  const hit = brush.touch(x, y), r = brush.tool === "picture" ? null : brush.across(hit);
+  ring.hidden = !r; surface.style.cursor = r ? "crosshair" : ""; ring.classList.remove("behind"); flat.point(hit);
+  drawRing(x, y, r);
+}
+function drawRing(x, y, r) {
   if (r) Object.assign(ring.style, { width: `${2 * r}px`, height: `${2 * r}px`, transform: `translate(${x - r}px,${y - r}px)` });
 }
 
@@ -212,7 +224,7 @@ view.addEventListener("pointermove", (e) => {
   const [x, y] = where(e);
   if (brush.on && (brush.busy || !e.buttons)) {
     if (brush.busy) e.stopPropagation();
-    if (e.target !== surface) { ring.hidden = true; brush.leave(); return; }
+    if (e.target !== surface) { ring.hidden = true; brush.leave(); flat.point(null); return; }
     for (const p of brush.busy ? (e.getCoalescedEvents?.() || [e]).slice(-6) : [e]) brush.move(...where(p));
     showRing(x, y);
   } else if (held) {
@@ -240,7 +252,7 @@ for (const n of ["pointerup", "pointercancel"]) view.addEventListener(n, (e) => 
   e.stopPropagation(); held = null; hot = null; $("grips").classList.remove("held"); refresh(0);
 }, true);
 
-view.addEventListener("pointerleave", () => { ring.hidden = true; brush.leave(); });
+view.addEventListener("pointerleave", () => { ring.hidden = true; brush.leave(); flat.point(null); });
 explain();
 
 let expression = null, expressionOn = {}, exprStart = 0;
@@ -269,8 +281,8 @@ function showHead(data) {
     if (p.alpha) mat.side = THREE.DoubleSide;
     if (p.alpha === "cut") mat.alphaTest = 0.5;
     if (p.alpha === "blend") { mat.transparent = true; mat.alphaTest = 0.02; mat.depthWrite = p.kind !== "lens"; }
-    if (p.kind === "face" || p.kind === "scalp") brush.dress(mat, p.name);
-    head.add(Object.assign(new THREE.Mesh(g, mat), { name: p.kind, userData: { part: p.name }, renderOrder: p.kind === "lens" ? 2 : p.alpha === "blend" ? 1 : 0 }));
+    if (["face", "scalp", "body", "neck"].includes(p.kind)) brush.dress(mat, p.name);
+    head.add(Object.assign(new THREE.Mesh(g, mat), { name: p.kind, userData: { part: p.name, twice: p.twice && new Uint8Array(bytes(p.twice)) }, renderOrder: p.kind === "lens" ? 2 : p.alpha === "blend" ? 1 : 0 }));
   }
   showShine(); brush.sync(data.paint);
 }
@@ -306,6 +318,7 @@ renderer.setAnimationLoop((t) => {
     }
   }
   if (info) { drawGrips(); bend(); }
+  flat.draw();
   renderer.render(scene, eye());
 });
 
@@ -349,10 +362,10 @@ async function run() {
   await brush.flush();
   const sent = structuredClone(settings);
   try {
-    const d = await getJson(`sessions/${session}/preview`, { json: sent });
+    const d = await getJson(`sessions/${session}/preview${whole.on || flat.on ? "?whole=1" : ""}`, { json: sent });  // clothes sharp enough to see closely
     built = sent.sliders; bent = "";
     showHead(d); buildBar(d.expressions); setGrips(d.handles);
-    shown = d; follow(); aim(); tellAddons();
+    shown = d; follow(); aim(); paintShown(); tellAddons();
     for (const k of ["iris", "hair", "skin"]) if (!settings[k] && d[k]) { $(k).value = d[k]; $(k + "Hex").value = d[k]; }
     $("credit").hidden = !d.credit; $("credit").textContent = d.credit;
     $("matched").hidden = settings.hair_style !== "photo";
@@ -737,13 +750,17 @@ function paintControls(parent) {
   const pick = el("button", { className: "btn", textContent: "From a photo" }); pick.onclick = () => openPhoto({ pick: "Paint colour", done: dye });
   const dyes = el("div", { className: "stack" }, el("div", { className: "row" }, colour, hex, pick), el("div", { className: "dyes" }, ...SWATCHES.map((c) => { const n = el("button", { title: c }); n.style.background = c; n.onclick = () => dye(c); return n; })));
   const box = el("div", { className: "stack" }), rows = [], row = (...a) => { rows.push(slider(box, ...a, () => use())); return box.lastElementChild; };
-  row("Size", () => own().size * 2, (v) => (own().size = v / 2), 0.1, 12, 0.02, null, "cm");  // across
+  const sizes = [[12, 0.02], [40, 0.05]].map(([most, step]) => row("Size", () => own().size * 2, (v) => (own().size = v / 2), 0.1, most, step, null, "cm"));  // across. The body needs larger ones
   row("Strength", () => own().strength, (v) => (own().strength = v), 0.05, 1, 0.01, null, "%");
   const soft = row("Soft edge", () => paintTool.soft ?? 0.5, (v) => (paintTool.soft = v), 0, 1, 0.01, null, "%"), turn = row("Turn", () => paintTool.turn ?? 0, (v) => (paintTool.turn = v), -180, 180, 1, null, "°");
   const both = el("input", { type: "checkbox" }); both.onchange = () => { paintTool.mirror = both.checked; use(); };
+  const layout = el("input", { type: "checkbox" }); layout.onchange = () => flat.set(layout.checked);
+  const kept = el("p", { className: "dim" }), doubled = el("p", { className: "dim", textContent: "In the game, some of these clothes use one bit of picture in two places, such as both hands. You'll be told when paint lands on one." });
   const clear = el("button", { className: "btn", textContent: "Remove all paint" }); icon(clear, "bin"); clear.onclick = () => brush.clear();
-  parent.append(grid, shapes, text, dyes, box, el("label", { className: "row" }, both, el("span", {}, "Both sides of the face at once")), clear,
-    el("p", { className: "dim", textContent: "Paint stays in place when you change the shape or the base head. It doesn't go on hair that is modelled, hats or glasses." }));
+  parent.append(grid, shapes, text, dyes, box, el("label", { className: "row" }, both, el("span", {}, "Both sides at once")), clear, kept,
+    el("label", { className: "row" }, layout, el("span", {}, "Show texture layout")), doubled,
+    el("p", { className: "dim", textContent: "Paint goes on skin and clothes, not on modelled hair, hats or glasses. Press “Whole body” above to reach everything. On the head it stays in place when you change the shape or the base head, and each outfit keeps its own." }),
+    el("p", { className: "dim", textContent: "s&box only gets the head, so paint below it is for Garry's Mod." }));
   document.body.append(file);
   function stamp() {  // what the tattoo brush puts down
     brush.tall = 1;
@@ -772,9 +789,16 @@ function paintControls(parent) {
     shapes.hidden = turn.hidden = k !== "picture"; text.hidden = k !== "picture" || shape !== "Words"; soft.hidden = !["brush", "erase"].includes(k);
     dyes.hidden = k === "erase" || (k === "picture" && shape === "Your own"); both.checked = !!paintTool.mirror; colour.value = o.colour;
     if (all) { hex.value = o.colour; hex.classList.remove("wrong"); }
+    sizes.forEach((n, i) => (n.hidden = (i === 1) !== (whole.on || o.size > 6)));
     rows.forEach((f) => f()); localStorage.setItem("headmorph_paint", JSON.stringify(paintTool));
   }
-  paintShown = () => { clear.disabled = !brush.any; };
+  let big = null;
+  paintShown = () => {
+    const n = brush.elsewhere;
+    clear.disabled = !brush.any; layout.checked = flat.on; doubled.hidden = !brush.twice;
+    kept.hidden = !n; kept.textContent = `${n === 1 ? "Another outfit has" : "Other outfits have"} paint too. It is kept until you remove it there.`;
+    if (big !== whole.on) { big = whole.on; use(); }
+  };
   use(); paintShown();
 }
 

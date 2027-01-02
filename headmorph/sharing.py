@@ -8,7 +8,7 @@ import zipfile
 
 from PIL import Image, ImageOps
 
-from . import BUILD, export_gmod
+from . import BUILD, export_gmod, paint
 
 FORMAT = 1
 MOST, MOST_EACH = 300 << 20, 40 << 20  # bytes
@@ -22,16 +22,16 @@ def zipped(files: dict[str, bytes]) -> bytes:
     return b.getvalue()
 
 
-def wrap(name: str, settings: dict | None, photos: list[dict], paint: dict, addons: dict) -> bytes:
-    """photos: [{"picture": jpeg, "mask": png or None, "shape", "skin"}]. paint: {"base", "parts": {part: png}}. addons: {tag: what it is}."""
+def wrap(name: str, settings: dict | None, photos: list[dict], painted: dict, addons: dict) -> bytes:
+    """photos: [{"picture": jpeg, "mask": png or None, "shape", "skin"}]. painted: {"base", "parts": {part: png}}. addons: {tag: what it is}."""
     files, listed = {}, []
     for i, p in enumerate(photos, 1):
         files[f"photos/{i}.jpg"] = p["picture"]
         if p["mask"]:
             files[f"photos/{i}_mask.png"] = p["mask"]
         listed.append({"shape": bool(p["shape"]), "skin": bool(p["skin"])})
-    files |= {f"paint/{k}.png": v for k, v in paint["parts"].items()}
-    about = dict(format=FORMAT, version=BUILD, name=name, settings=settings, photos=listed, paint_base=paint["base"], addons=addons)
+    files |= {f"paint/{k}.png": v for k, v in painted["parts"].items()}
+    about = dict(format=FORMAT, version=BUILD, name=name, settings=settings, photos=listed, paint_base=painted["base"], addons=addons)
     return zipped({"head.json": json.dumps(about, indent=1).encode()} | files)
 
 
@@ -52,9 +52,10 @@ def unwrap(data: bytes) -> dict:
             for i, p in enumerate((about.get("photos") or [])[:64], 1):
                 if picture := read(f"photos/{i}.jpg"):
                     photos.append(dict(picture=picture, mask=read(f"photos/{i}_mask.png"), shape=p.get("shape") is not False, skin=p.get("skin") is not False))
-            paint = dict(base=about.get("paint_base"), parts={k: v for k in ("face", "scalp") if (v := read(f"paint/{k}.png"))})
+            layers = [k for n in inside if (m := re.fullmatch(r"paint/(\w+)\.png", n)) and paint.known(k := m[1])][: paint.MOST]
+            painted = dict(base=about.get("paint_base"), parts={k: read(f"paint/{k}.png") for k in layers})
             addons = about.get("addons") if isinstance(about.get("addons"), dict) else {}
-            return dict(name=str(about.get("name") or "")[:48], settings=about.get("settings") or {}, photos=photos, paint=paint, addons=addons)
+            return dict(name=str(about.get("name") or "")[:48], settings=about.get("settings") or {}, photos=photos, paint=painted, addons=addons)
     except (zipfile.BadZipFile, RuntimeError, NotImplementedError, AttributeError, KeyError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise ValueError("That isn't a head saved by headmorph, or the file is damaged.") from e
 
