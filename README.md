@@ -12,7 +12,7 @@ your browser.
 - The game's own hairstyles and beards in any colour, plus hats and glasses.
 - Heads, bodies, hair and accessories from addons you already have.
 - More than 50 shape sliders, or drag on the face itself.
-- Scars, freckles, makeup and tattoos painted straight onto the head, the body and the clothes.
+- One-click makeup, and scars, freckles and tattoos painted straight onto the head, the body and the clothes.
 - Exports a player model, NPCs and first-person hands for Garry's Mod, a head for s&box, or the whole character for
   Blender. One player model can carry several outfits, and one addon can hold up to 24 heads.
 
@@ -103,6 +103,9 @@ lined where it is too wide.
 - **Paint the whole body:** press **Whole body** and paint on the clothes, hands and neck as well. Each outfit keeps its own paint.
   Some clothes use one bit of picture in two places, such as both hands, and the page tells you when that happens. In Garry's
   Mod the paint shows on the player model, its outfits, the NPCs and your first-person arms.
+- **Makeup:** at the top of the **Paint** tab. Pick a look, from Natural to Goth, or set lips, eye shadow, eyeliner, blush, eyebrows,
+  contour, highlight and foundation yourself, each with its own style, colour and strength. It follows the face when you change its
+  shape or base head, and paint goes on top.
 - **Show texture layout** on the **Paint** tab opens the flat picture behind the face or clothes, with lines showing how it wraps
   round the model. Paint on it directly, or download it with or without the lines.
 - **Face texture** shows the flat picture wrapped round the face, which modders call the facemask or facemap, paint included.

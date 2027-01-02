@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "/static/vendor/OrbitControls.js";
-const [{ painter }, { wholeBody }, { flatView }, { sculptor }, { facemap }] = await Promise.all(["paint", "body", "flat", "sculpt", "facemap"].map((n) => import(`/static/${n}.js${new URL(import.meta.url).search}`)));  // never ones kept from an older copy
+const [{ painter }, { wholeBody }, { flatView }, { sculptor }, { facemap }, { makeupControls }] = await Promise.all(["paint", "body", "flat", "sculpt", "facemap", "makeup"].map((n) => import(`/static/${n}.js${new URL(import.meta.url).search}`)));  // never ones kept from an older copy
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -25,7 +25,7 @@ addEventListener("unhandledrejection", (e) => noteTrouble(e.reason?.stack || Str
 let info, session, version = -1, hasPhotos = false, baseChosen = false, comparing = false;
 const defaults = { base: "male_07", strength: 1, sliders: {}, even_light: 0.6, detail: 1, grit: 0.35, shine: 0.25, stubble: null, hair: null, iris: null,
   skin: null, outline: 1, tidy: true, body_skin: true, depth: 0.5, hair_style: "keep", hair_volume: 1,
-  hair_from: "female_04", hair_up: 0, hair_forward: 0, hair_size: 1, smooth: 0.5, rosy: 0, extreme: false,
+  hair_from: "female_04", hair_up: 0, hair_forward: 0, hair_size: 1, smooth: 0.5, rosy: 0, makeup: {}, extreme: false,
   beard: "photo", beard_colour: null, accessories: [], adjust: {}, body: "auto", outfit: "group01", more_outfits: [], npcs: ["friendly"] };
 let settings = structuredClone(defaults);
 const known = () => JSON.parse(localStorage.getItem("headmorph_ids") || "[]");
@@ -138,7 +138,7 @@ function explain() {
 
 // ---- painting on the head
 const brush = painter(renderer, {
-  view, eye, parts: () => head.children.filter((m) => m.visible), place: () => (shown.place ? new THREE.Matrix4().set(...shown.place) : null), said: (t) => hint(t), changed: () => { buttons(); paintShown(); },
+  view, eye, parts: () => head.children.filter((m) => m.visible), place: () => (shown.place ? new THREE.Matrix4().set(...shown.place) : null), said: (t) => hint(t), changed: () => { buttons(); paintShown(); }, made: () => { order.push("paint"); undone = []; touchedAt = 0; },
   save: async (part, body, base) => (await getJson(`sessions/${session}/paint/${part}?head=${base}`, { method: "PUT", body })).version,
   load: (part, base, v) => api(`sessions/${session}/paint/${part}.png?head=${base}&v=${v}`).then((r) => r.blob()).catch(() => null),
 });
@@ -247,6 +247,11 @@ async function showHead(data) {
   }
   showShine(); mask.sync(); brush.sync(data.paint);
 }
+async function newFace(src) {  // only the picture on it
+  const t = await new THREE.TextureLoader().loadAsync(src), faces = head.children.filter((m) => m.name === "face");
+  t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace;
+  for (const m of faces) { m.material.map?.dispose(); m.material.map = t; }
+}
 function showShine() { for (const m of head.children) if (!["eye", "lens"].includes(m.name)) m.material.specularIntensity = m.name === "wear" ? 0.3 : settings.shine; }
 
 function buildBar(names) {
@@ -284,12 +289,13 @@ renderer.setAnimationLoop((t) => {
 });
 
 // ---- undo: every change to the settings, with quick ones in a row counted as one
-let past = [], future = [], now = "", touchedAt = 0;
-const buttons = () => { $("undo").disabled = brush.on ? !brush.canUndo : !past.length; $("redo").disabled = brush.on ? !brush.canRedo : !future.length; };
+// On the Paint tab, paint and settings are undone in the order they were done. Elsewhere only settings are.
+let past = [], future = [], now = "", touchedAt = 0, order = [], undone = [];
+const buttons = () => { $("undo").disabled = !past.length && !(brush.on && brush.canUndo); $("redo").disabled = !future.length && !(brush.on && brush.canRedo); };
 function note() {
   const s = JSON.stringify(settings), t = performance.now();
   if (s === now) return;
-  if (now && t - touchedAt > 700) { past.push(now); past = past.slice(-100); future = []; }
+  if (now && t - touchedAt > 700) { past.push(now); past = past.slice(-100); future = []; order = [...order, "settings"].slice(-200); undone = []; }
   now = s; touchedAt = t; buttons();
 }
 function step(from, to) {
@@ -297,8 +303,18 @@ function step(from, to) {
   to.push(now); now = from.pop(); settings = JSON.parse(now); touchedAt = 0;
   pickBase(settings.base, false); syncers.forEach((f) => f()); buttons(); refresh(0);
 }
-$("undo").onclick = () => (brush.on ? brush.undo() : step(past, future));
-$("redo").onclick = () => (brush.on ? brush.redo() : step(future, past));
+function back(from, to, isPaint, paint, isSet, set) {
+  for (let i = from.length - 1; i >= 0; i--) {
+    const k = from[i], painted = k === "paint";
+    if (painted && !brush.on) continue;
+    from.splice(i, 1);
+    if (painted ? !isPaint() : !isSet()) continue;  // gone since, as paint can't be undone past a change of base head
+    to.push(k);
+    return painted ? paint() : set();
+  }
+}
+$("undo").onclick = () => back(order, undone, () => brush.canUndo, brush.undo, () => past.length, () => step(past, future));
+$("redo").onclick = () => back(undone, order, () => brush.canRedo, brush.redo, () => future.length, () => step(future, past));
 addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey) || document.querySelector("dialog[open]") || document.activeElement?.matches("input:not([type=range],[type=checkbox])")) return;
   const k = e.key.toLowerCase();
@@ -307,7 +323,7 @@ addEventListener("keydown", (e) => {
 });
 
 // ---- preview requests: only the newest settings matter
-let busy = false, dirty = false, timer, waiting = 0, hintTimer;
+let busy = false, dirty = false, timer, waiting = 0, hintTimer, drawn = "";  // drawn: everything but the makeup, as last shown
 function status(text, bad = false) { $("status").hidden = !text; $("status").textContent = text || ""; $("status").classList.toggle("bad", bad); }
 function hint(text) { $("hint").textContent = text; $("hint").hidden = false; clearTimeout(hintTimer); hintTimer = setTimeout(() => ($("hint").hidden = true), 6000); }
 function refresh(delay = 140, calm = false) {  // calm: the head already shows the change, so wait for a pause
@@ -321,16 +337,20 @@ async function run() {
   busy = true; dirty = false;
   status(head.children.length ? "Updating" : "Building head");
   await brush.flush();
-  const sent = structuredClone(settings);
+  const sent = structuredClone(settings), fine = whole.on || flat.on, rest = JSON.stringify([session, version, fine, { ...sent, makeup: 0 }]);
   try {
-    const d = await getJson(`sessions/${session}/preview${whole.on || flat.on ? "?whole=1" : ""}`, { json: sent });  // clothes sharp enough to see closely
-    await showHead(d); shown = d; sculpt.show(d, sent.sliders); buildBar(d.expressions);
-    follow(); aim(); paintShown(); tellAddons();
-    for (const k of ["iris", "hair", "skin"]) if (!settings[k] && d[k]) { $(k).value = d[k]; $(k + "Hex").value = d[k]; }
-    $("credit").hidden = !d.credit; $("credit").textContent = d.credit;
-    $("matched").hidden = settings.hair_style !== "photo";
-    $("matched").textContent = d.matched ? `Closest match: ${d.matched}. To choose another, pick “Choose from the pictures” above.` : "No matching hair was found in your photos.";
-    if (lay.on && lay.key !== `${settings.base}|${version}|${$("layPhoto").value}`) layPhoto();
+    if (rest === drawn) await newFace((await getJson(`sessions/${session}/makeup`, { json: sent })).tex);
+    else {
+      const d = await getJson(`sessions/${session}/preview${fine ? "?whole=1" : ""}`, { json: sent });  // clothes sharp enough to see closely
+      await showHead(d); shown = d; sculpt.show(d, sent.sliders); buildBar(d.expressions);
+      follow(); aim(); paintShown(); tellAddons();
+      for (const k of ["iris", "hair", "skin"]) if (!settings[k] && d[k]) { $(k).value = d[k]; $(k + "Hex").value = d[k]; }
+      $("credit").hidden = !d.credit; $("credit").textContent = d.credit;
+      $("matched").hidden = settings.hair_style !== "photo";
+      $("matched").textContent = d.matched ? `Closest match: ${d.matched}. To choose another, pick “Choose from the pictures” above.` : "No matching hair was found in your photos.";
+      if (lay.on && lay.key !== `${settings.base}|${version}|${$("layPhoto").value}`) layPhoto();
+      drawn = rest;
+    }
     status(""); $("openExport").disabled = false;
   } catch (e) { status(e.message, true); }
   busy = false;
@@ -838,6 +858,7 @@ function buildControls() {
   syncers.push(slider($("likeness"), "Face", () => settings.strength, (v) => (settings.strength = v), 0, 1.5, 0.05, [0, info.most]));
   add("likeness", "outline", "Skull", 0, 1);
   // Paint
+  makeupControls($("makeupBox"), { el, icon, slider, syncers, refresh, openPhoto, hex2rgb, rgb2hex, all: info.makeup, photos: () => hasPhotos, worn: () => settings.makeup, wear: (m) => (settings.makeup = m) });
   paintControls($("paintBox"));
   // Extras
   accessoryPicker($("wearBox"));

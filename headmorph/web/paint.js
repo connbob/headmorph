@@ -176,7 +176,7 @@ export function painter(renderer, tell) {
     for (const p of Object.values(part)) { if (p.mark) give(p.mark); if (p.shown) give(p.shown); p.mark = p.shown = null; p.map.value = p.layer.texture; }
     hovering = false;
   }
-  function remember(step) { past.push(step); while (past.length > KEEP) Object.values(past.shift()).forEach((x) => give(x.layer)); future.forEach((s) => Object.values(s).forEach((x) => give(x.layer))); future = []; }
+  function remember(step) { tell.made?.(); past.push(step); while (past.length > KEEP) Object.values(past.shift()).forEach((x) => give(x.layer)); future.forEach((s) => Object.values(s).forEach((x) => give(x.layer))); future = []; }
   // Is a triangle of this mesh within r of any of these places? And if so, does its bit of the texture show somewhere else too?
   const tri = new THREE.Triangle(), on = V();
   function touches(m, spots, r, within) {

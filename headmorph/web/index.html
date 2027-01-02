@@ -95,6 +95,7 @@
       <div class="stack" id="shape"></div>
     </div>
     <div class="sheet" data-page="paint" role="tabpanel" hidden>
+      <details class="cat" open><summary>Makeup</summary><div class="stack" id="makeupBox"></div></details>
       <details class="cat" open><summary>Paint on the head and body</summary><div class="stack" id="paintBox"></div></details>
     </div>
     <div class="sheet" data-page="extras" role="tabpanel" hidden>
@@ -146,7 +147,7 @@
   <form method="dialog"><button class="btn">Close</button></form>
 </div></dialog>
 <dialog id="faceDlg" class="wide" aria-labelledby="faceTitle"><div class="title"><h2 id="faceTitle">Face texture</h2><button class="shut" aria-label="Close">×</button></div><div class="stack">
-  <p class="dim">The flat picture wrapped round the face, which modders call the facemask or facemap. Your paint is on it.</p>
+  <p class="dim">The flat picture wrapped round the face, which modders call the facemask or facemap. Your makeup and paint are on it.</p>
   <div class="row wrap">
     <label class="row">Size <select class="field" id="faceSize"><option value="512">512, same as HL2</option><option value="1024" selected>1024</option><option value="2048">2048</option></select></label>
     <label class="row grow"><input type="checkbox" id="faceLines"><span>Show the outline of the layout</span></label>

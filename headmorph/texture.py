@@ -428,9 +428,7 @@ def build(b: Base, warp: HeadWarp, pos, normal, photos: list[Photo], size=1024, 
     if hair is not None and hair_style == "keep":
         from . import scalp
 
-        L = warp.target
-        m = scalp.hairness(result, P, inside, L, scalp.skin_tone(result, P, inside, L))
-        result = result + (scalp.dye(result, m > 0.6, hair) - result) * m[..., None]
+        result = scalp.recolour(b, result, inside, base_rgb, hair)
     result = _paint_hair(result, P, warp.target, inside, size, hair_style, beard, hair_rgb, warp.dome,
                          lambda f: raster.interpolate(ids, bary, mesh.tris, f(pos)), hair_rgb if beard_rgb is None else beard_rgb)
     result = _fill(result, inside).astype(np.float32)

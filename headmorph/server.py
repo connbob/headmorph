@@ -19,6 +19,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -30,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
-from . import BUILD, accessories, addon_parts, base, bodies, export_blender, export_gmod, export_sbox, eyes, facemap, geometry, handles, morph, paint, paths, pipeline, report, scalp, scan, sharing, texture, updates, wear
+from . import BUILD, accessories, addon_parts, base, bodies, export_blender, export_gmod, export_sbox, eyes, facemap, geometry, handles, makeup, morph, paint, paths, pipeline, report, scalp, scan, sharing, texture, updates, wear
 from .source import vpk
 
 try:
@@ -194,9 +195,10 @@ class Session:
 
     def head(self, st: pipeline.Settings) -> pipeline.Head:
         with self.lock:
-            key = (self.version, repr(st))
+            key = (self.version, repr(replace(st, makeup={})))
             if self.cache and self.cache[0] == key:
                 h = self.cache[1]
+                h.settings = replace(h.settings, makeup=st.makeup)  # it goes on a finished head
                 h.paint = self.layers(h.base.key)
                 return h
             face = self.solve()
@@ -297,6 +299,12 @@ def modern(d: dict) -> dict:
 ADDON = re.compile(r"addon:[0-9a-f]{12}")  # something found by `addon_parts`
 
 
+class MakeupIn(BaseModel):
+    style: str = ""
+    colour: list[Annotated[float, Field(allow_inf_nan=False)]] | None = Field(None, min_length=3, max_length=3)
+    strength: float = Field(0.7, ge=0, le=1)
+
+
 class SettingsIn(BaseModel):
     base: str = "male_07"
     strength: float = Field(1.0, ge=0, le=morph.MOST)
@@ -323,6 +331,7 @@ class SettingsIn(BaseModel):
     hair_size: float = Field(1.0, ge=0.6, le=1.6)
     smooth: float = Field(0.5, ge=0, le=1)
     rosy: float = Field(0.0, ge=0, le=1)
+    makeup: dict[str, MakeupIn] = {}
     beard: Literal[tuple(wear.BEARD)] = "photo"
     accessories: list[str] = Field([], max_length=accessories.MOST)
     adjust: dict[str, Annotated[list[float], Field(min_length=4, max_length=4)]] = {}
@@ -349,6 +358,7 @@ class SettingsIn(BaseModel):
         plain = self.model_dump(exclude={"extreme", "more_outfits", "npcs"}) | dict(
             sliders={k: v for k, v in self.sliders.items() if k in morph.SLIDERS and v}, hair=rgb(self.hair),
             iris=rgb(self.iris), skin=rgb(self.skin), beard_colour=rgb(self.beard_colour), size=size,
+            makeup=makeup.tidy({k: dict(style=m.style, colour=rgb(m.colour), strength=m.strength) for k, m in self.makeup.items()}),
             accessories=tuple(dict.fromkeys(self.accessories)),
             adjust={k: tuple(float(np.clip(x, lo, hi)) for x, lo, hi in zip(v, accessories.LEAST, accessories.FURTHEST))
                     for k, v in self.adjust.items() if k in self.accessories and np.isfinite(v).all()})
@@ -416,7 +426,7 @@ def drawn(h: pipeline.Head, at: bodies.Scene, fine=False):
             tex, u[me.start : me.start + me.count] = flat[i]
             yield "eye", at.pos, at.normal, u, me.tris, tex, None, True, ""
         elif kind == "face":
-            yield "face", at.pos, at.normal, uv, me.tris, h.face_tex, None, True, "face"
+            yield "face", at.pos, at.normal, uv, me.tris, h.made_up(), None, True, "face"
         else:
             t = h.tinted(i)
             yield kind, at.pos, at.normal, uv, me.tris, h.base.textures.get(i) if t is None else t, "blend" if h.base.see_through(i) else None, kind == "mouth", ""
@@ -586,7 +596,7 @@ def info(request: Request):
         bases, problem = [], str(e)
     local = is_local(request)
     return dict(bases=bases, problem=problem, sliders=morph.SLIDERS, sections={k: {n: v[1:] for n, v in x.items()} for k, x in morph.SECTIONS.items()}, shapes=morph.SHAPES, outfits=bodies.OUTFITS,
-                bodies=bodies.available() if bases else {}, hair=wear.HAIR, beards=wear.BEARD, accessories=accessories.available() if bases else {}, npcs={k: v[0] for k, v in export_gmod.NPCS.items()}, most_pack=MAX_PACK, donors=scalp.DONORS, most=morph.MOST, wear_most=accessories.MOST, local=local, lan=access.lan, window=access.window,
+                bodies=bodies.available() if bases else {}, hair=wear.HAIR, beards=wear.BEARD, accessories=accessories.available() if bases else {}, npcs={k: v[0] for k, v in export_gmod.NPCS.items()}, most_pack=MAX_PACK, donors=scalp.DONORS, makeup=makeup.choices(), most=morph.MOST, wear_most=accessories.MOST, local=local, lan=access.lan, window=access.window,
                 can_install=local and problem is None and vpk.gmod_addons_dir() is not None)
 
 
@@ -1004,6 +1014,18 @@ def slider_moves(sid: str, mark: str, names: str):
     found = handles.moves(h, names.split(",")[: len(morph.SLIDERS)])
     small = lambda d: b64(np.clip(d @ turn.T * 1000, -32767, 32767).round(), "<i2")
     return dict(scale=0.001, moves={k: [None if i is None or not np.abs(d[i][used]).max() > 5e-4 else small(d[i][used]) for i, used in layout] for k, d in found.items()})
+
+
+@app.post("/api/sessions/{sid}/makeup")
+def make_up(sid: str, body: SettingsIn):
+    """Only the face, for when nothing but the makeup has changed."""
+    s = get(sid)
+    s.remember(body)
+    try:
+        with work:
+            return {"tex": jpeg(s.head(body.settings(512)).made_up())}
+    except LookupError as e:
+        raise HTTPException(422, str(e.args[0]) if e.args else "Something chosen from an addon can't be used.") from e
 
 
 @app.post("/api/sessions/{sid}/export")

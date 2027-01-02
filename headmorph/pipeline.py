@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import accessories, addon_parts, base, bodies, conform, eyes, fit, landmarks, morph, paint, scalp, texture, wear
+from . import accessories, addon_parts, base, bodies, conform, eyes, fit, landmarks, makeup, morph, paint, scalp, texture, wear
 
 FACE_PX = 1100  # photos are reduced so the face is about this many pixels across
 
@@ -80,6 +80,7 @@ class Settings:
     outfit: str = "group01"
     body_skin: bool = True  # bare skin on an addon's body takes the head's colour
     tidy: bool = True  # work around stray hair, glasses, shadows and shine
+    makeup: dict = field(default_factory=dict)  # {kind: {style, colour, strength}}, see `makeup`. Nothing else is worked out from it.
 
 
 @dataclass
@@ -100,9 +101,17 @@ class Head:
     credits: list = field(default_factory=list)  # addons that parts of this head come from
     matched: str = ""  # hairstyle picked to match the photos
     paint: dict = field(default_factory=dict)  # laid over the skin by hand, see `paint`. Only for what is exported or drawn.
+    _made_up: tuple = (None, None)
+
+    def made_up(self):
+        """The face with makeup on. `face_tex` stays bare, as the neck, hands and body take their colour from it."""
+        worn = repr(self.settings.makeup)
+        if self._made_up[0] != worn:
+            self._made_up = worn, makeup.over(self.base, self.face_tex, self.settings.makeup, bodies.tone(self), "hair" not in self.hidden)
+        return self._made_up[1]
 
     def painted_face(self):
-        return paint.over(self.face_tex, self.paint.get("face"))
+        return paint.over(self.made_up(), self.paint.get("face"))
 
     def painted(self, e: wear.Extra):
         """The texture of one of `extras`, with any paint on it."""
@@ -237,7 +246,8 @@ def make(face: fit.Face | None, photos: list[texture.Photo], st: Settings, size=
             ids, bary = texture.uv_layout(b, b.face, size)
             P = texture.raster.interpolate(ids, bary, b.face.tris, pos)
             hairs = scalp.underpaint(borrowed, warp.dome, st.hair or found) if borrowed else None
-            top = crown(warp.dome, tex, P, ids >= 0, st.hair_style, hair, hairs,
+            roots = found or (0.16, 0.11, 0.08) if st.hair_style == "none" else hair  # a shaved scalp shows a shadow, never a dye
+            top = crown(warp.dome, tex, P, ids >= 0, st.hair_style, roots, hairs,
                         (wear.solid(pos, b.face.tris), wear.solid(normal, b.face.tris),
                          wear.solid(texture.raster.vertex_normals(pos, b.face.tris, b.weld), b.face.tris)))
             if hairs:
