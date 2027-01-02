@@ -91,7 +91,10 @@ def _look(b):
         if b.kinds[i] == "body" and len(me.tris) and i in b.textures:
             s = _small(b.textures[i])
             ids = _cover(b, me.tris, s.shape)
-            seen[i] = s, ids >= 0, (ids >= 0) & (hands[me.tris].mean(1) > 0.5)[np.maximum(ids, 0)]
+            sure = (ids >= 0) & (hands[me.tris].mean(1) > 0.5)[np.maximum(ids, 0)]
+            for t in (t for j, t in bodies.neck_skin(b) if j == i):  # a neckline
+                sure |= _cover(b, t, s.shape) >= 0
+            seen[i] = s, ids >= 0, sure
     at = [s[sure] for s, _, sure in seen.values() if sure.sum() > 40]
     if face is None and at:  # the face is covered, so go by bare hands. Gloves are seldom as pink as that, or as light.
         face = _typical(np.concatenate(at))
@@ -114,23 +117,37 @@ def find(b, i):
         return None
     (s, on, sure), tone, certain = known[0][i], known[1], known[2]
     named = re.search(r"skin|arms?\b|hand|legs?\b|body_?bare|nude", b.material(b.mdl.meshes[i]), re.I)
-    like = _like(raster.blur(s, 0.8), tone, 1.25 if named else 1.0 if certain else 0.7) * on
+    blur = lambda a, r: raster.blur(a * on[..., None], r).reshape(a.shape) / np.maximum(raster.blur(on.astype(float), r), 1e-3)[..., None]  # nothing from beyond the edges
+    smooth, loose = blur(s, 0.8), 1.25 if named else 1.0 if certain else 0.7
+    like = _like(smooth, tone, loose) * on
     # Skin comes in sizeable smooth patches. Cloth of the same colour has a weave, seams or a pattern.
     patch, n = ndimage.label(like > 0.4)
     if not n:
         return None
     k = np.arange(1, n + 1)
     mean = lambda a: ndimage.mean(a, patch, k)
-    l = np.log(np.maximum(s.mean(-1), 0.03))
-    rough = np.sqrt(mean(np.minimum((l - raster.blur(l, 1.5)) ** 2, 0.04)))
+    l = np.log(np.maximum(s.mean(-1, keepdims=True), 0.03))
+    rough = np.sqrt(mean(np.minimum((l - blur(l, 1.5))[..., 0] ** 2, 0.04)))
     area = ndimage.sum_labels(np.ones_like(like), patch, k)
     inner = mean(ndimage.binary_erosion(like > 0.4, iterations=2).astype(float))
     held = mean(sure.astype(float))
-    keep = (held > 0.5) & (area > 30) | (area > 200) & (inner > 0.35) & (rough < (0.06 if named else np.where(held > 0.15, 0.05, 0.036)))
+    keep = (held > 0.5) & (area > 30) | (area > 200) & (inner > 0.35) & (rough < (0.06 if named else np.select([held > 0.3, held > 0.15], [0.065, 0.05], 0.036)))
     m = like * np.r_[False, keep][patch]
     if (m > 0.5).sum() < 60:
         return None
-    return m, np.median(s[m > 0.5], 0)
+    tone_ = np.median(s[m > 0.5], 0)
+    # A blush or a shadow leaves small holes, which are skin as well if their colour isn't far off.
+    hole, n = ndimage.label(on & (m < 0.5))
+    if n:
+        k = np.arange(1, n + 1)
+        rim = ndimage.binary_dilation(m > 0.5, iterations=2)
+        mean = lambda a: ndimage.mean(a, hole, k)
+        small = ndimage.sum_labels(np.ones_like(m), hole, k) < 0.01 * m.size
+        touch = ndimage.sum_labels(rim, hole, k) / np.sqrt(ndimage.sum_labels(np.ones_like(m), hole, k))
+        m = np.maximum(m, np.r_[False, small & (touch > 1.5) & (mean(_like(smooth, tone, 2 * loose)) > 0.5)][hole])
+    # The game smooths the texture, so the colour must carry on a little way past every edge.
+    far, at = ndimage.distance_transform_edt(~on, return_indices=True)
+    return np.where(far < 10, m[tuple(at)], 0), tone_
 
 
 def match(b, i, want):

@@ -12,7 +12,6 @@ import struct
 from dataclasses import dataclass, field, replace
 
 import numpy as np
-from PIL import Image
 from scipy.spatial import cKDTree
 
 from . import BUILD, bodies, export_gmod, export_sbox, eyes, morph, paint, pipeline
@@ -119,7 +118,7 @@ def _clothes(b, i, head) -> Material:
     tex, alpha = bodies.sheet(b, i, head), _holes(b, i)
     if tex is not None and alpha is None and tex.shape[2] > 3:
         # Player clothes are grey and tinted in the game. This is the blue it starts with, as on the page.
-        if re.search(r"blendtintbybasealpha.{0,4}1", b.vmt(i)) if b.content else "/player/" in b.path:
+        if bodies.dyed(b, i):
             tint = tex[..., 3:]
             tex = tex[..., :3] * (1 - tint + tint * np.array([0.35, 0.5, 0.58]))
         tex = tex[..., :3]
@@ -185,14 +184,14 @@ def body_pieces(head, only_head=False) -> tuple[list[Piece], mdl.Mdl]:
                 continue
             e = extras[name]
             where, mat = _worn(head, e)
-            pos = there(seen.extras[next(k for k, x in enumerate(head.extras) if x is e)])[ids - me.start]
+            at, turn = seen.extras[next(k for k, x in enumerate(head.extras) if x is e)]
+            pos, normal = there(at)[ids - me.start], turned(turn, whole)[ids - me.start] / CM
             moves = {k: turned(d, whole)[ids - me.start] for k, d in _extra_shapes(e, head, shapes).items()}
         elif role == "neck":
             if other:  # on its own body it needs no filling
                 continue
-            if "neck" in name and (layer := head.paint.get("neck")) is not None:
-                i = paint.on_clothes(i, layer, False, paint.NECK)
-            where, mat = ("Neck", Material("Neck", i, shine=st.shine)) if "neck" in name else ("Body", Material("Collar", i, rough=0.9, shine=0.1))
+            kind = name[3:].split("_")[0]
+            where, mat = ("Body", Material("Collar", i, rough=0.9, shine=0.1)) if kind == "lining" else ("Neck", Material(kind.capitalize(), bodies.painted_piece(head, kind, i), shine=st.shine))
         elif role == "body":
             where, mat = "Body", _clothes(bodies.stock(b.path), i, head)
         else:

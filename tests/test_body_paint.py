@@ -224,6 +224,20 @@ def test_neck_paint_reaches_the_game(content):
     assert greens(vtf.read(files[got["hm_neck"][1]])) == 1 and ("hm_lining" not in got or greens(vtf.read(files[got["hm_lining"][1]])) == 0)
 
 
+def test_a_throat_carried_to_another_body_is_painted_everywhere(content):
+    from headmorph import export_blender, server
+
+    h = made("alyx", "male")
+    at = bodies.scene(h, "male", "group01")
+    part = next(x[8] for x in server.drawn(h, at) if x[0] == "neck" and x[8].startswith("body_"))
+    assert part == paint.body_part(h.base, bodies.neck_skin(h.base)[0][0])
+    h.paint = paint.Layers({part: np.full((2048, 2048, 4), (*GREEN, 255), "u1")})
+    got = used(files := export_gmod.build(h, "x", "group01", "male", npcs=()), "models/headmorph/x/player")
+    assert greens(vtf.read(files[got["hm_throat"][1]])) == 1 and greens(vtf.read(files[got["hm_neck"][1]])) == 0
+    throat = next(p for p in export_blender.body_pieces(h)[0] if p.material.name == "Throat")
+    assert throat.object == "Neck" and greens(throat.material.texture) == 1
+
+
 def test_packs_and_kits_have_painted_clothes(client):
     import time
 

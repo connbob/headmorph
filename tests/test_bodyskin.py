@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from test_hair import addon, searched  # noqa: F401
 
-from headmorph import addon_parts, base, bodies, bodyskin, export_gmod, pipeline
+from headmorph import base, bodies, bodyskin, export_gmod, pipeline
 
 SKIN = np.array([0.72, 0.53, 0.44])
 

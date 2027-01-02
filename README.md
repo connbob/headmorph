@@ -43,7 +43,7 @@ Male 07 and wearing a rebel outfit.
 ![Three photos of a face, and the head made from them](docs/photos-to-head.jpg)
 
 **Any head on any body.** The neck is reshaped to meet the collar, and the collar is
-lined where it is too wide.
+lined where it is too wide. On low necklines it runs into the body's own skin.
 
 ![Female 03 as a male rebel, Male 07 in G-Man's suit, G-Man as a medic, and Alyx in Barney's jacket](docs/bodies.jpg)
 
@@ -135,12 +135,10 @@ photo with bad lighting or glasses, for example.
 ## Limits
 
 - NPCs of story characters use a citizen's skeleton wearing the character's clothes.
-- s&box only gets the head, so paint on the neck, skin and clothes below it stays out.
+- s&box only gets the head, with a little neck, so skin and clothes below that stay out.
 - Clothes cut differently don't share paint, so paint made with one base head's outfit may not show with another's.
 - In s&box long hair is fixed to the head, so it doesn't rest on the shoulders or swing.
 - Outfits to change into work on the citizen bodies only, not on story characters or bodies from addons.
-- Heads on a different body can show a join on the neck. On Alyx's body it is easy to see, because she has a bare throat cut
-  to fit her own jaw.
 - Mossman, Female 06 and Female 07 have no full ears under their hair, so they borrow a pair when it is taken off.
 - Addon hair is fixed to the head, so long hair from an addon won't swing. A few styles need the size and position sliders.
 - Addon characters are used as they first appear: other outfits hidden inside the same model can't be chosen.

@@ -572,7 +572,7 @@ def _plain(img, P, inside, L, cmap):
 
 def _whiskers(img, P, L, inside, size, cmap=None):
     """(0..1 where a beard, moustache or stubble is painted, where one could be, the skin colour)."""
-    from . import scalp, wear
+    from . import wear
 
     zone, burn = wear.beard_zone(P, L)
     skin = _plain(img, P, inside, L, cmap)

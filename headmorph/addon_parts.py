@@ -297,7 +297,7 @@ def forget() -> None:
     """Drop everything read from addons, because a file may have been replaced."""
     from . import accessories, bodies
 
-    for f in (donor, _source, base.load, bodies.stock, bodies._bare_throated, accessories.item):
+    for f in (donor, _source, base.load, bodies.stock, accessories.item):
         f.cache_clear()
 
 

@@ -11,7 +11,7 @@ import json
 
 import numpy as np
 
-from . import eyes, fbx, fit, morph, texture
+from . import bodies, eyes, fbx, fit, morph, wear
 from .base import UNIT
 from .export_gmod import _img, slugify
 from .morph import LIP_IN_BOT, LIP_IN_TOP
@@ -246,8 +246,9 @@ def build(head: Head, title: str) -> dict[str, bytes]:
     bone[:3, 3] = [0, 0, HEAD_HEIGHT]
     eye_mid = bone[:3, :3] @ EYES_IN_HEAD + bone[:3, 3]
     warped_mid = np.mean([c + s for c, s, _ in head.warp.eyes], 0)
-    pos = (head.pos - warped_mid) @ to_world.T + eye_mid
-    nrm = head.normal @ to_world.T
+    placed, lit, necks = bodies.alone(head)
+    pos = (placed - warped_mid) @ to_world.T + eye_mid
+    nrm = lit @ to_world.T
     shapes = morphs(head)
 
     face = m.meshes[head.base.face_mesh]
@@ -268,14 +269,16 @@ def build(head: Head, title: str) -> dict[str, bytes]:
             wanted.append((f"{head.base.kinds[i]}_{i}", me, uv, head.base.textures[i] if t is None else t))
 
     meshes, files, remaps = [], {}, {}
-    for e in head.extras:
+    sheets = [(e, head.painted(e) if e.look == "skin" else None) for e in head.extras]
+    sheets += [(wear.Extra(f.name + "_" * (j > 1) + str(j) * (j > 1), f.pos, f.normal, f.uv, f.tris, f.texture, "skin"), bodies.painted_piece(head, f.name, f.texture)) for j, f in enumerate(necks[::-1])]
+    for e, skin in sheets:
         mat = f"headmorph_{e.name}"
         q = (e.pos - warped_mid) @ to_world.T + eye_mid
         meshes.append(fbx.Mesh(f"{slug}_{e.name}", q, e.normal @ to_world.T, e.uv.astype(float), e.tris, mat,
                                {"head": np.ones(len(q))}, {}))
         remaps[mat] = f"{folder}/{e.name}.vmat"
         if e.look == "skin":  # the same finish as the face beside it
-            files[f"{folder}/{e.name}_color.png"] = _png(head.painted(e)[..., :3])
+            files[f"{folder}/{e.name}_color.png"] = _png(skin[..., :3])
             rough = 1 - head.settings.shine * 0.4
             files[f"{folder}/{e.name}_rough.png"] = _png(np.full((16, 16, 3), rough, np.float32))
             files[f"{folder}/{e.name}.vmat"] = _vmat("skin", {

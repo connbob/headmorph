@@ -547,7 +547,7 @@ def _seat_eye(x, tris, c, lids, clear=0.012):
 
 def apply(b: Base, warp: HeadWarp):
     """Warp every vertex. Returns face-space positions, normals, tangents and Jacobians."""
-    from . import beards, wear
+    from . import beards, bodies, wear
 
     m = b.mdl
     start = wear.bare(b, warp.source) if warp.bare else b.pos
@@ -576,8 +576,9 @@ def apply(b: Base, warp: HeadWarp):
     f = np.unique(b.face.tris)
     if warp.bare or "/group0" in b.path:  # hats and hair clips that belong to the outfit's mesh: tuck them inside the skull
         clip = m.bone_mask("Head1") > 0.9
+        clip[np.concatenate([[], *(t.ravel() for _, t in bodies.neck_skin(b))]).astype(int)] = False  # the top of a neck stays
         for me, k in zip(m.meshes, b.kinds):
-            if k == "body" and "skin" not in b.material(me).lower():  # the top of a neck stays
+            if k == "body":
                 i = me.start + np.nonzero(clip[me.start : me.start + me.count] & (b.pos[me.start : me.start + me.count, 1] > warp.chin_y + 2))[0]
                 pos[i] = conform.CENTRE
     thick = beards.STYLES.get(warp.beard, ("", 0.0))[1]
@@ -606,12 +607,14 @@ def apply(b: Base, warp: HeadWarp):
 
 def cover(b: Base, warp: HeadWarp, pos):
     """Sink the old scalp under a new one, and any modelled hair under a hat."""
-    from . import scalp, wear
+    from . import bodies, scalp, wear
 
     if warp.dome is None:
         return pos
     pos = pos.copy()
-    ids = np.unique(np.concatenate([me.tris.ravel() for me, k in zip(b.mdl.meshes, b.kinds) if k in ("face", "hair") and len(me.tris)]))
+    ids = np.unique(np.concatenate([me.tris.ravel() for me, k in zip(b.mdl.meshes, b.kinds) if k in ("face", "hair") and len(me.tris)]
+                                   + [t.ravel() for _, t in bodies.neck_skin(b) if warp.bare]))
+    ids = ids[~bodies.clothed(b)[ids]]
     x = pos[ids]
     n = x - conform.CENTRE
     # Only the ear itself is safe; the scalp above it is covered like the rest.
@@ -619,6 +622,10 @@ def cover(b: Base, warp: HeadWarp, pos):
     if warp.bare and warp.dome.earless:
         safe = 0 * safe
     y = warp.dome.press(x) if warp.bare else x
+    if warp.dome.nape:  # a throat stays as it is, right up to what covers the back of it
+        up, way, _ = warp.dome.neck.find(x)
+        throat = np.isin(ids, np.concatenate([[], *(t.ravel() for _, t in bodies.neck_skin(b))]))
+        safe = np.maximum(safe, (throat * smoothstep(warp.dome.side[0] - 2, warp.dome.side[0] - 12, np.degrees(np.abs(way))) * smoothstep(0.5, -1.5, up))[:, None])
     y = y + (x - y) * safe
     pos[ids] = scalp.under_hat(y, warp.hats, masks=warp.masks) if warp.hats or warp.masks else y  # the top of an ear goes under it too
     return pos

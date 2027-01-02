@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import re
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 from . import base as base_mod
-from . import bodies, bodyskin, eyes, morph, paint, raster
+from . import bodies, bodyskin, eyes, morph, paint, raster, scalp
 from .pipeline import Head, credit
 from .source import gma, mdl, vpk, vtf
 from .texture import ColourMap
@@ -72,8 +73,20 @@ def hand_texture(b, mesh_i, cmap):
 
 def skin_sheet(b, mesh_i, head):
     """An outfit texture with its bare skin matched to the subject, or None if it shows none."""
+    if b.path.startswith("addon/") and not head.settings.body_skin:
+        return None
+    tex = _toned(b, mesh_i, head)
+    own = b.path == head.base.path
+    neck = [t for i, t in bodies.neck_skin(b) if i == mesh_i]
+    if not neck or mesh_i not in b.textures or own and not head.warp.bare:
+        return tex
+    return _beside_head(b, head, neck[0], b.textures[mesh_i] if tex is None else tex)
+
+
+def _toned(b, mesh_i, head):
+    """`skin_sheet`, before the skin right beside the head is matched more closely."""
     if b.path.startswith("addon/"):  # its own head is left as it came unless the photos recoloured it
-        if not head.settings.body_skin or (b.path == head.base.path and head.cmap is None):
+        if b.path == head.base.path and head.cmap is None:
             return None
         return bodyskin.match(b, mesh_i, (bodies.tone(head) + bodies.neck_colour(head).mean((0, 1))) / 2)
     cmap = head.cmap
@@ -92,6 +105,41 @@ def skin_sheet(b, mesh_i, head):
     if cmap is None and "hair" in head.hidden and "skin" in b.material(b.mdl.meshes[mesh_i]).lower() and mesh_i in b.textures:
         return _clean_nape(b, mesh_i, head, b.textures[mesh_i])
     return hand_texture(b, mesh_i, cmap)
+
+
+def _beside_head(b, head, t, tex, size=512):
+    """Bring a neck that belongs to the body to the colour of the head's skin next to it, and paint out hair drawn on it. t: its triangles."""
+    h, w = tex.shape[:2]
+    small = np.asarray(Image.fromarray((np.clip(tex[..., :3], 0, 1) * 255).astype("u1")).resize((size, size), Image.BOX), np.float32) / 255
+    uv = b.mdl.verts["uv"] % 1
+    ids, bary, _ = raster.rasterize(np.c_[uv * size, np.zeros(len(uv))], t, size, size)
+    on = ids >= 0
+    if on.sum() < 100:
+        return tex
+    used = np.unique(t)
+    up = b.pos[used, 1] - bodies.chin_of(b)
+    colour, far = bodies.beside(head)(b.pos[used] + [0, head.warp.chin_y - bodies.chin_of(b), 0])
+    of = np.zeros((len(uv), 4), np.float32)
+    k = (morph.smoothstep(-16, -6, up) if b.content else morph.smoothstep(-8, -4.5, up)) * (morph.smoothstep(3.5, 0.8, far) if b.path.startswith("addon/") else morph.smoothstep(7, 4, far))  # an addon's skin has the head's colour already
+    of[used] = np.c_[colour * k[:, None], k]
+    of = raster.blur(raster.interpolate(ids, bary, t, of) * on[..., None], 2.0)
+    soft = np.maximum(raster.blur(on.astype(np.float32), 2.0), 1e-3)
+    k = np.clip(of[..., 3] / soft, 0, 1)[..., None]
+    want = of[..., :3] / np.maximum(of[..., 3:], 1e-3)
+    lum = lambda a: np.log(np.maximum(a, 0.02)).mean(-1, keepdims=True)
+    hair = np.clip(2 * raster.blur((lum(small) < lum(want) - 0.55).astype(np.float32)[..., 0] * on, 1.5), 0, 1)[..., None] * (k > 0.05)
+    small = small + (want - small) * hair
+    low = raster.blur(small * on[..., None], size / 50) / np.maximum(raster.blur(on.astype(np.float32), size / 50), 1e-3)[..., None]
+    gain = np.exp((np.log(np.maximum(want, 0.02)) - np.log(np.maximum(low, 0.02))) * k)
+    edge = np.clip(soft * 1.5, 0, 1)[..., None]
+    grow = lambda a: np.stack([np.asarray(Image.fromarray(a[..., c]).resize((w, h), Image.BILINEAR)) for c in range(a.shape[2])], -1)
+    gain, edge, hair, want = (grow(np.ascontiguousarray(a, np.float32)) for a in (np.clip(gain, 0.3, 3), edge, hair * k, want))
+    out = tex.copy()
+    rgb = out[..., :3]
+    plain = want / np.maximum(gain, 0.05)
+    rgb = rgb + (plain - rgb) * hair * edge
+    out[..., :3] = np.clip(rgb * (1 + (gain - 1) * edge), 0, 1)
+    return out
 
 
 def _match_neck(b, mesh_i, head, tex, warm):
@@ -142,6 +190,8 @@ def _face_to_source(n):
 def _warp(head: Head, b) -> None:
     """Apply the head's warp to a freshly loaded model that has the same head."""
     pos, normal, jac = morph.apply(b, head.warp)
+    if head.warp.bare and head.warp.dome is not None:
+        pos, normal = scalp.iron(b, pos, normal, head.warp.dome)
     src, n = base_mod.from_face(pos, b.origin), _face_to_source(normal)
     # Untouched vertices keep their exact original values, so body seams stay watertight.
     still = np.linalg.norm(pos - b.pos, axis=1) < 1e-6
@@ -165,33 +215,41 @@ def _warp(head: Head, b) -> None:
                           e.iris_scale / size, e.radius * size)
 
 
-def _wear(b, extras, positions, G, origin):
-    """Hair and glasses as model parts. Hair resting on the shoulders follows them rather than the head."""
+def _wear(b, extras, draped, G, origin, sway):
+    """Hair and glasses as model parts. Hair resting on the shoulders follows them rather than the head. sway: bones and weights for skin."""
     names = b.mdl.bone_names
     head, spine = names.index(bodies.HEAD_BONE), names.index("ValveBiped.Bip01_Spine4")
     parts = []
-    for e, p in zip(extras, positions):
+    for e, (p, n) in zip(extras, draped):
         q = base_mod.from_face(p, origin) @ G[:3, :3].T + G[:3, 3]
-        n = _face_to_source(e.normal) @ G[:3, :3].T
+        n = _face_to_source(n) @ G[:3, :3].T
         hang = np.clip(e.loose - 0.15, 0, 1) * 0.85
-        parts.append(mdl.Part(f"hm_{e.name}", q, n, e.uv, e.tris, np.tile([head, spine, 0], (len(q), 1)),
-                              np.c_[1 - hang, hang, 0 * hang]))
+        bones, weights = np.tile([head, spine, 0], (len(q), 1)), np.c_[1 - hang, hang, 0 * hang]
+        if e.name == "scalp" and sway:  # its lower part is the back of the neck
+            bones, weights = sway(q)
+        parts.append(mdl.Part(f"hm_{e.name}", q, n, e.uv, e.tris, bones, weights))
     return parts
 
 
-def _filler(b, neck, lining):
-    """The neck under a collar, and the cloth that closes a wide one, as model parts."""
-    names, parts = b.mdl.bone_names, []
-    if neck:
-        p, n, uv, tris, _ = neck
-        down = np.linspace(0, 1, len(p)) ** 2  # rows run from the chin to the collar
-        two = [names.index(f"ValveBiped.Bip01_{x}") for x in ("Neck1", "Spine4")]
-        parts.append(mdl.Part("hm_neck", p, n, uv, tris, np.tile([*two, 0], (len(p), 1)), np.c_[1 - down, down, 0 * down]))
-    if lining:  # part of the clothes, so it stays with the shoulders
-        p, n, uv, tris, _ = lining
-        parts.append(mdl.Part("hm_lining", p, n, uv, tris, np.tile([names.index("ValveBiped.Bip01_Spine4"), 0, 0], (len(p), 1)),
-                              np.tile([1.0, 0, 0], (len(p), 1))))
+def _filler(b, fills, sway):
+    """Pieces of neck, and the cloth that closes a wide collar, as model parts."""
+    spine, parts = b.mdl.bone_names.index("ValveBiped.Bip01_Spine4"), []
+    for f in fills:
+        # The cloth is part of the clothes, so it stays with the shoulders.
+        bones, weights = sway(f.pos) if f.name != "lining" else (np.tile([spine, 0, 0], (len(f.pos), 1)), np.tile([1.0, 0, 0], (len(f.pos), 1)))
+        parts.append(mdl.Part(f"hm_{f.name}", f.pos, f.normal, f.uv, f.tris, bones, weights))
     return parts
+
+
+def _skins(at, src, c):
+    """Skin to take the movement of a neck from. src: the head's model. c: what is worn below it."""
+    low = np.unique(bodies._bare_face(src))
+    low = low[src.pos[low, 1] < bodies.chin_of(src) + 9]
+    found = [(src.mdl, low, at.pos[low])]
+    for t in (t for _, t in bodies.neck_skin(c)):
+        ids = np.unique(t)
+        found.append((c.mdl, ids, at.clothes[[x is c for x in at.worn].index(True)][0][ids]))
+    return found
 
 
 def assemble(head: Head, look: bodies.Look, more=()):
@@ -204,32 +262,40 @@ def assemble(head: Head, look: bodies.Look, more=()):
     mats = []
     clothes = base_mod.load_model(look.clothes, "clothes") if look.clothes else None
     wardrobe = [base_mod.load_model(x.clothes or x.frame, "clothes") for x in more]
-    for c in wardrobe:
-        bodies.slim(c)
+    collar, sway = clothes or b, None
+    turned = lambda v: base_mod.to_face(v.astype(float), 0) / base_mod.UNIT
     if own:
+        b.lms = head.base.lms
         _warp(head, b)
-        G, origin, moved = np.eye(4), b.origin, None
+        G, origin, at, fills = np.eye(4), b.origin, None, [[]] * (1 + len(more))
+        if head.warp.bare:
+            at = bodies.place(head, b, b.mdl.verts["pos"].astype(float), b, collar, wardrobe, True, turned(b.mdl.verts["normal"]))
+            b.mdl.set_vertices(at.pos, at.normal)
+            fills = at.fills
         mats += [(b, i, b.material(me), k) for i, (me, k) in enumerate(zip(b.mdl.meshes, b.kinds)) if i not in keep_out and k != "body"]
-        fills = [(bodies.own_neck(head, b, bodies.stock(look.frame)), None)] + [(None, None)] * len(more)
         src = b
     else:
         src = base_mod.load_model(base_mod.model_path(key), key)
+        src.lms = head.base.lms
         _warp(head, src)
         origin = src.origin
-        bodies.slim(b)
-        collar = clothes or b
-        at = bodies.place(head, src, src.mdl.verts["pos"].astype(float), b, collar, wardrobe)
+        at = bodies.place(head, src, src.mdl.verts["pos"].astype(float), b, collar, wardrobe, normal=turned(src.mdl.verts["normal"]))
         G = at.shift
-        inv = np.linalg.inv(G)
-        moved = bodies.eased(head, base_mod.to_face(at.pos @ inv[:3, :3].T + inv[:3, 3], origin))
         turn = lambda v: np.einsum("nij,nj->ni", at.turn, v.astype(float))
         unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
         keep_out = [i for i, k in enumerate(b.kinds) if k != "body"]
         bodies.tuck(b)
         names = [f"hm_{src.material(src.mdl.meshes[i])}" for i in at.keep]
-        b.mdl.graft("head", src.mdl, at.keep, names, at.turn, at.pos, unit(turn(src.mdl.verts["normal"])), unit(turn(src.mdl.tangents[:, :3])))
+        b.mdl.graft("head", src.mdl, at.keep, names, at.turn, at.pos, unit(at.normal), unit(turn(src.mdl.tangents[:, :3])))
         mats += [(src, i, n, src.kinds[i]) for i, n in zip(at.keep, names)]
         fills = at.fills
+    if at:
+        sway = [partial(bodies.sway, at, skins=_skins(at, src, c)) for c in (collar, *wardrobe)]
+        if clothes is None and not own:  # a neck that belongs to the body runs into the new one
+            ids = np.unique(np.concatenate([[], *(t.ravel() for _, t in bodies.neck_skin(b))]).astype(int))
+            p, n = b.mdl.verts["pos"].astype(float), b.mdl.verts["normal"].astype(float)
+            p[ids], n[ids] = (x[ids] for x in at.clothes[0])
+            b.mdl.set_vertices(p, n)
     own_body = bodies.body_meshes(b)
     if more:
         # The clothes on the frame can't be taken off, so hide them and put every outfit, that one included, on a switch.
@@ -238,10 +304,9 @@ def assemble(head: Head, look: bodies.Look, more=()):
         for j, (c, fill) in enumerate(zip([clothes or b, *wardrobe], fills)):
             if c is not b:
                 bodies.tuck(c)
-            pos, turn_ = bodies.pose(c.mdl, b.mdl, c.mdl.verts["pos"].astype(float))
-            normal = np.einsum("nij,nj->ni", turn_, c.mdl.verts["normal"].astype(float))
-            parts = _filler(b, *fill)
-            mats += [(src, tex[4], f"{p.material}_{j}", "neck") for p, tex in zip(parts, filter(None, fill))]
+            pos, normal = _dressed(at, j, c, b)
+            parts = _filler(b, fill, sway and sway[j])
+            mats += [(src, f.texture, f"{p.material}_{j}", "neck") for p, f in zip(parts, fill)]
             for p in parts:
                 p.material += f"_{j}"
             for i in bodies.body_meshes(c):
@@ -251,17 +316,18 @@ def assemble(head: Head, look: bodies.Look, more=()):
             choices.append(parts)
         b.mdl.add_choices("outfit", choices)
     else:
-        for p, fill in zip(_filler(b, *fills[0]), filter(None, fills[0])):
-            b.mdl.add_bodypart(p.material[3:], [p])
-            mats.append((src, fill[4], p.material, "neck"))
+        for p, f in zip(_filler(b, fills[0], sway and sway[0]), fills[0]):
+            b.mdl.add_bodypart(f.name, [p])
+            mats.append((src, f.texture, p.material, "neck"))
         if clothes:
             bodies.tuck(clothes)
             keep_out += own_body
             ids = bodies.body_meshes(clothes)
-            pos, turn_ = bodies.pose(clothes.mdl, b.mdl, clothes.mdl.verts["pos"].astype(float))
+            turn_ = bodies.pose(clothes.mdl, b.mdl, clothes.mdl.verts["pos"].astype(float))[1]
+            pos, normal = _dressed(at, 0, clothes, b)
             rot = lambda v: np.einsum("nij,nj->ni", turn_, v.astype(float))
             names = [f"hm_{clothes.material(clothes.mdl.meshes[i])}" for i in ids]
-            b.mdl.graft("clothes", clothes.mdl, ids, names, turn_, pos, rot(clothes.mdl.verts["normal"]), rot(clothes.mdl.tangents[:, :3]))
+            b.mdl.graft("clothes", clothes.mdl, ids, names, turn_, pos, normal, rot(clothes.mdl.tangents[:, :3]))
             mats += [(clothes, i, n, "body") for i, n in zip(ids, names)]
         else:
             mats += [(b, i, b.material(b.mdl.meshes[i]), "body") for i in own_body]
@@ -270,8 +336,18 @@ def assemble(head: Head, look: bodies.Look, more=()):
     if head.extras:
         body = clothes or b
         p = bodies.in_face_space(body, bodies.head_shift(b.mdl, body.mdl) @ G, origin)
-        b.mdl.add_bodypart("wear", _wear(b, head.extras, [bodies.drape(e, body, p, moved) for e in head.extras], G, origin))
+        b.mdl.add_bodypart("wear", _wear(b, head.extras, [bodies.drape(e, body, p, at and at.fit) for e in head.extras], G, origin, sway and sway[0]))
     return b, mats
+
+
+def _dressed(at, j, c, b):
+    """Vertices and normals of outfit number j, which is model c, on model b. Bits of its old head are out of sight already."""
+    pos, turn = bodies.pose(c.mdl, b.mdl, c.mdl.verts["pos"].astype(float))
+    normal = np.einsum("nij,nj->ni", turn, c.mdl.verts["normal"].astype(float))
+    ids = np.unique(np.concatenate([[], *(t.ravel() for _, t in bodies.neck_skin(c))]).astype(int)) if at else []
+    if len(ids) and c is not b:
+        pos[ids], normal[ids] = (x[ids] for x in at.clothes[j])
+    return pos, normal
 
 
 FACE_VMT = """"VertexLitGeneric"
@@ -321,8 +397,7 @@ def _materials(head: Head, mats, matdir, files):
         name = name.replace("\\", "/").lower()
         out, ours, grafted = f"materials/{matdir}/{name}", f"{matdir}/{name}", name.startswith("hm_")
         if role == "neck":
-            if name.startswith("hm_neck") and (layer := head.paint.get("neck")) is not None:
-                i = paint.on_clothes(i, layer, False, paint.NECK)
+            i = bodies.painted_piece(head, name[3:].split("_")[0], i)
             files[f"{out}.vtf"] = vtf.write(_img(i), clamp=True)
             files[f"{out}.vmt"] = _vmt("VertexLitGeneric", basetexture=ours, halflambert=1)
             continue

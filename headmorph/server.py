@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
-from . import BUILD, accessories, addon_parts, base, bodies, export_blender, export_gmod, export_sbox, eyes, facemap, geometry, handles, makeup, morph, paint, paths, pipeline, report, scalp, scan, sharing, texture, updates, wear
+from . import BUILD, accessories, addon_parts, base, bodies, export_blender, export_gmod, export_sbox, eyes, facemap, geometry, handles, makeup, morph, paint, paths, pipeline, report, scalp, scan, sharing, updates, wear
 from .source import vpk
 
 try:
@@ -432,7 +432,7 @@ def drawn(h: pipeline.Head, at: bodies.Scene, fine=False):
             yield kind, at.pos, at.normal, uv, me.tris, h.base.textures.get(i) if t is None else t, "blend" if h.base.see_through(i) else None, kind == "mouth", ""
     for pos, normal, u, tris, b, i in at.body:
         if isinstance(i, np.ndarray):
-            yield "neck", pos, normal, u, tris, i, None, False, "neck" if b == "neck" else ""
+            yield "neck", pos, normal, u, tris, i, None, False, bodies.piece_part(h, b)
             continue
         tex = bodies.sheet(b, i, h)
         if tex is not None:
@@ -441,8 +441,8 @@ def drawn(h: pipeline.Head, at: bodies.Scene, fine=False):
                 tint = tex[..., 3:]
                 tex = tex[..., :3] * (1 - tint + tint * np.array([0.35, 0.5, 0.58]))
         yield "body", pos, normal, u, tris, tex, None, False, paint.body_part(b, i)
-    for e, pos in zip(h.extras, at.extras):
-        yield ({"lens": "lens", "skin": "scalp"}.get(e.look, "wear"), pos, e.normal, e.uv, e.tris, e.texture,
+    for e, (pos, normal) in zip(h.extras, at.extras):
+        yield ({"lens": "lens", "skin": "scalp"}.get(e.look, "wear"), pos, normal, e.uv, e.tris, e.texture,
                "blend" if e.look == "lens" else "cut" if e.look == "hair" else None, False, e.name)
 
 
@@ -466,7 +466,7 @@ def preview(h: pipeline.Head, fine=False) -> dict:
     parts, layout, clothes = [], [], ((b, i) for *_, b, i in at.body if isinstance(b, base.Base))
     for kind, pos, normal, u, tris, tex, alpha, moves, name in drawn(h, at, fine):
         used, inv = np.unique(tris, return_inverse=True)
-        layout.append((next((i for i, x in enumerate((at.pos, *at.extras)) if x is pos), None), used))
+        layout.append((next((i for i, x in enumerate((at.pos, *(p for p, _ in at.extras))) if x is pos), None), used))
         bump = h.relief if kind == "face" else None
         twice = paint.twice(*next(clothes), tris) if kind == "body" else None
         parts.append(dict(kind=kind, name=name, twice=b64(twice, "u1") if twice is not None and twice.any() else None, pos=b64(pos[used]), normal=b64(normal[used]), uv=b64(u[used]), index=b64(inv.reshape(-1), "<u4"),
@@ -666,7 +666,7 @@ def _worn(st: pipeline.Settings, cam):
 def hair_thumb(key: str) -> bytes:
     on = "female_01" if key.startswith(("female", "alyx", "mossman", "addon")) else "male_07"
     cam = geometry.orbit(38, np.array([0, -1.5, -5]), size=360, fill=33)
-    return _picture(f"hair6_{key}", lambda: _worn(pipeline.Settings(base=on, hair_style="borrow", hair_from=key), cam))
+    return _picture(f"hair7_{key}", lambda: _worn(pipeline.Settings(base=on, hair_style="borrow", hair_from=key), cam))
 
 
 def wear_thumb(key: str) -> bytes:
