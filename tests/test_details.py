@@ -64,7 +64,7 @@ def test_a_fair_lock_of_hair_is_not_painted_on_the_cheek(plain, key):
 
 
 @pytest.mark.parametrize("key", ["male_07", "female_04", "alyx", "gman"])
-@pytest.mark.parametrize("sliders", [{}, {"eye_size": 1}, {"eye_tilt": 1, "eye_spacing": 1}])
+@pytest.mark.parametrize("sliders", [{}, {"eye_size": 1}, {"eye_tilt": 1, "eye_spacing": 1}, {"eyelids": 1}, {"eyelids": -1, "lower_lids": -1}])
 def test_eyes_fill_their_lids(content, key, sliders):
     """From the front and the sides, nothing shows between the eyelids and the eye."""
     h = pipeline.make(None, [], ST(base=key, sliders=sliders), size=128)

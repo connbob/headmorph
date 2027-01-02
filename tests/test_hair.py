@@ -167,13 +167,13 @@ def test_drag_points_move_as_they_say(content):
 
     h = make(base="male_07", sliders={"jaw_width": 0.5})
     found = handles.find(h)
-    assert {"Nose", "Chin", "Corner of mouth", "Ear", "Top of head"} <= {g["name"] for g in found}
+    assert {"Tip of nose", "Chin", "Corner of mouth", "Ear", "Top of head"} <= {g["name"] for g in found}
     for g in found:
-        for k, move in g["moves"].items():
+        for k, move in (g["front"] | g["side"]).items():
             assert k in morph.SLIDERS and np.isfinite(move).all()
     chin = next(g for g in found if g["name"] == "Chin")
     low = make(base="male_07", sliders={"jaw_width": 0.5, "chin_length": 0.5}).warp.target[152]
-    assert np.linalg.norm(low - (chin["at"] + 0.5 * chin["moves"]["chin_length"])) < 0.15
+    assert np.linalg.norm(low - (chin["at"] + 0.5 * chin["front"]["chin_length"])) < 0.15
 
 
 def test_extreme_sliders_stay_in_one_piece(content):

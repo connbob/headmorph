@@ -151,7 +151,7 @@ def _warp(head: Head, b) -> None:
         ln = np.linalg.norm(t, axis=1, keepdims=True)
         tan = np.where((ln > 1e-6) & ~still[:, None], t / np.maximum(ln, 1e-9), b.mdl.tangents[:, :3])
     b.mdl.transform_flexes(Js)
-    b.mdl.shorten_lids(*morph.lids(head.warp.sliders))
+    b.mdl.shorten_lids(morph.lids(head.warp.sliders))
     b.mdl.set_vertices(src, n, tan)
     for e in b.mdl.eyeballs:
         f = base_mod.to_face(e.world, b.origin)

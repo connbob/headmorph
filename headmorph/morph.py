@@ -25,23 +25,62 @@ BROW_L = [300, 293, 334, 296, 336, 276, 283, 282, 295, 285]
 OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176,
         149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
 
-# Slider name -> label. Each slider runs -1..1.
-SLIDERS = {
-    "mouth_corners": "Frown or smile", "mouth_width": "Mouth width", "mouth_height": "Mouth height", "lip_fullness": "Lip fullness",
-    "nose_width": "Nose width", "nose_length": "Nose length", "nose_bridge": "Nose projection",
-    "eye_size": "Eye size", "eye_spacing": "Eye spacing", "eye_height": "Eye height", "eye_tilt": "Eye tilt", "eyelids": "Eyelids, wide or squinting",
-    "brow_height": "Eyebrow height", "brow_angle": "Eyebrow angle", "brow_depth": "Brow in or out",
-    "forehead_height": "Forehead height", "forehead_depth": "Forehead in or out",
-    "cheek_width": "Cheek width", "cheek_hollow": "Cheeks, full or hollow",
-    "jaw_shape": "Jaw shape, heart or square", "jaw_width": "Jaw width",
-    "chin_width": "Chin width", "chin_length": "Chin length", "chin_forward": "Chin in or out",
+# Section -> {slider: (label, what it does to the left of the middle, and to the right)}. Each runs -1..1.
+SECTIONS = {
+    "Forehead": {
+        "forehead_height": ("Forehead height", "lower", "higher"), "forehead_width": ("Forehead width", "narrower", "wider"),
+        "forehead_depth": ("Forehead in or out", "slopes back", "sticks out")},
+    "Eyebrows": {
+        "brow_height": ("Eyebrow height", "lower", "higher"), "brow_angle": ("Eyebrow angle", "outer ends down", "outer ends up"),
+        "brow_arch": ("Eyebrow arch", "flat", "arched"), "brow_spacing": ("Eyebrow spacing", "closer together", "further apart"),
+        "brow_depth": ("Brow in or out", "flat brow", "heavy brow")},
+    "Eyes": {
+        "eye_size": ("Eye size", "smaller", "bigger"), "eye_width": ("Eye width", "rounder", "longer"),
+        "eye_spacing": ("Eye spacing", "closer together", "further apart"), "eye_height": ("Eye height", "lower", "higher"),
+        "eye_depth": ("Eye depth", "deep set", "bulging"), "eye_tilt": ("Eye tilt", "outer corners down", "outer corners up"),
+        "eyelids": ("Eyelids", "wide open", "half closed"), "lower_lids": ("Lower eyelids", "pulled down", "raised")},
+    "Nose": {
+        "nose_length": ("Nose length", "shorter", "longer"), "nose_width": ("Nose width", "narrower", "wider"),
+        "nose_bridge": ("Nose in or out", "flatter", "sticks out"), "nose_curve": ("Bridge shape", "scooped in", "hooked"),
+        "nose_bridge_width": ("Bridge width", "narrower", "wider"), "nose_root": ("Top of bridge", "set back", "straight from the brow"),
+        "nose_tip": ("Tip angle", "points down", "turned up"), "nose_tip_size": ("Tip size", "pointed", "round"),
+        "nostril_height": ("Nostril height", "lower", "higher")},
+    "Cheeks": {
+        "cheekbone_height": ("Cheekbone height", "lower", "higher"), "cheekbones": ("Cheekbones", "softer", "stronger"),
+        "cheek_width": ("Cheek width", "narrower", "wider"), "cheek_hollow": ("Cheeks", "full", "hollow")},
+    "Mouth": {
+        "mouth_width": ("Mouth width", "narrower", "wider"), "mouth_height": ("Mouth height", "lower", "higher"),
+        "mouth_depth": ("Mouth in or out", "set back", "pushed out"), "mouth_corners": ("Mouth corners", "frown", "smile"),
+        "lip_fullness": ("Both lips", "thinner", "fuller"), "upper_lip": ("Upper lip", "thinner", "fuller"), "lower_lip": ("Lower lip", "thinner", "fuller")},
+    "Jaw and chin": {
+        "jaw_width": ("Jaw width", "narrower", "wider"), "jaw_shape": ("Jaw shape", "heart", "square"),
+        "jaw_height": ("Jaw corners", "lower", "higher"), "chin_length": ("Chin length", "shorter", "longer"),
+        "chin_width": ("Chin width", "pointed", "broad"), "chin_forward": ("Chin in or out", "set back", "sticks out")},
+    "Head and neck": {
+        "head_width": ("Head width", "narrower", "wider"), "skull_height": ("Skull height", "lower", "higher"),
+        "skull_width": ("Skull width", "narrower", "wider"), "skull_depth": ("Back of head", "flatter", "fuller"),
+        "neck_length": ("Neck length", "shorter", "longer")},
+    "Ears": {
+        "ear_size": ("Ear size", "smaller", "bigger"), "ear_out": ("Ears in or out", "flat to the head", "stick out"),
+        "ear_height": ("Ear height", "lower", "higher"), "ear_point": ("Ear tips", "rounder", "pointed")},
 }
+SLIDERS = {k: v[0] for part in SECTIONS.values() for k, v in part.items()}
 MOST = 8.0  # how far sliders go with extreme shapes turned on
-
-
-SKULL_SLIDERS = {"head_width": "Head width", "skull_height": "Skull height", "skull_width": "Skull width", "skull_depth": "Back of head",
-                 "ear_size": "Ear size", "ear_out": "Ears stick out", "neck_length": "Neck length"}
-SLIDERS |= SKULL_SLIDERS
+# Ready-made shapes: a section, and what its sliders are set to. The rest of that section goes back to the middle.
+SHAPES = {
+    "Nose": {"Button": dict(nose_length=-0.7, nose_width=-0.2, nose_bridge=-0.3, nose_curve=-0.6, nose_tip=0.8, nose_tip_size=0.2),
+             "Hooked": dict(nose_curve=1, nose_bridge=0.3, nose_tip=-0.5, nose_length=0.3),
+             "Witch": dict(nose_curve=1, nose_bridge=1, nose_length=1, nose_tip=-1, nose_tip_size=-1, nose_width=-0.3, nose_bridge_width=-0.5),
+             "Roman": dict(nose_curve=0.6, nose_root=1, nose_bridge=0.3), "Scooped": dict(nose_curve=-1, nose_tip=0.5),
+             "Broad": dict(nose_width=1, nose_bridge_width=0.8, nose_bridge=-0.5, nose_tip_size=0.6), "Slim": dict(nose_width=-0.8, nose_bridge_width=-0.8, nose_tip_size=-0.5),
+             "Boxer": dict(nose_bridge=-0.7, nose_bridge_width=1, nose_curve=0.5, nose_width=0.6, nose_tip_size=0.5)},
+    "Eyes": {"Wide": dict(eye_size=0.5, eyelids=-0.8, lower_lids=-0.4), "Sleepy": dict(eyelids=0.7, eye_tilt=-0.4), "Narrow": dict(eyelids=0.5, lower_lids=0.6, eye_width=0.4),
+             "Almond": dict(eye_width=0.6, eye_tilt=0.7, eyelids=0.2), "Round": dict(eye_width=-0.7, eyelids=-0.5), "Deep set": dict(eye_depth=-0.9, eyelids=0.2)},
+    "Mouth": {"Full": dict(lip_fullness=1, mouth_depth=0.3), "Thin": dict(lip_fullness=-0.9), "Pout": dict(lower_lip=0.9, upper_lip=0.4, mouth_depth=0.6, mouth_width=-0.4),
+              "Wide": dict(mouth_width=0.9), "Small": dict(mouth_width=-0.9), "Smirk": dict(mouth_corners=0.6, mouth_width=0.3)},
+    "Jaw and chin": {"Square": dict(jaw_shape=0.9, jaw_width=0.5, chin_width=0.6), "Heart": dict(jaw_shape=-1, chin_width=-0.5), "Strong": dict(jaw_width=0.7, chin_forward=0.7, chin_length=0.5, chin_width=0.5),
+                     "Soft": dict(jaw_width=-0.4, chin_forward=-0.6, chin_length=-0.5), "Long": dict(chin_length=1, jaw_width=-0.3), "Pointed": dict(chin_width=-1, chin_length=0.4, jaw_width=-0.5)},
+}
 
 
 def smoothstep(a, b, x):
@@ -49,7 +88,7 @@ def smoothstep(a, b, x):
     return t * t * (3 - 2 * t)
 
 
-_FOREHEAD = 0.9, 1.0  # cm up and cm forward for one step of its sliders
+_FOREHEAD = 0.9, 1.0, 0.8  # cm up, forward and sideways for one step of its sliders
 WIDER = 0.11  # how much one step of the head width slider widens everything
 
 
@@ -73,6 +112,7 @@ def skull_offsets(x, sliders):
     front = smoothstep(-0.1, 0.6, n[:, 2]) * smoothstep(0.1, 0.6, n[:, 1])  # the top of the forehead goes with the face below it
     d[:, 1] += push(1, s("forehead_height") * _FOREHEAD[0] * smoothstep(0.1, 0.7, n[:, 1]))
     d[:, 2] += push(2, s("forehead_depth") * _FOREHEAD[1] * front)
+    d[:, 0] += push(0, s("forehead_width") * _FOREHEAD[2] * smoothstep(0.15, 0.7, np.abs(n[:, 0])) * smoothstep(-0.6, 0.1, n[:, 2]) * smoothstep(-0.05, 0.3, n[:, 1]))
     return d
 
 
@@ -130,20 +170,45 @@ def _nudge(L, sliders):
         eg = g(c, np.array([2.2, 1.6, 3.0]))
         D += s("eye_size") * 0.22 * (L - c) * eg
         move = g(c, np.array([2.6, 2.4, 4.0]))
+        D += s("eye_width") * 0.28 * (x - c[0])[:, None] * g(c, np.array([2.0, 1.2, 3.0])) * ex
+        D += s("eye_depth") * 0.35 * move * ez
         D += s("eye_spacing") * 0.35 * sg * move * ex
         D += s("eye_height") * 0.4 * move * ey
         D += (s("eye_tilt") * 0.16 * (x - c[0]) * sg * g(c, np.array([2.0, 1.7, 3.0]))[:, 0])[:, None] * ey  # up at the outer corner
     for ring in (BROW_R, BROW_L):
         c = L[ring].mean(0)
         bg = g(c, np.array([3.4, 1.2, 4.0]))
-        D += s("brow_height") * 0.45 * bg * ey
+        D += s("brow_height") * 0.65 * bg * ey
         D += s("brow_angle") * 0.22 * ((np.abs(x) - abs(c[0])) * bg[:, 0])[:, None] * ey  # up at the outer ends
+    # The bridge runs from between the eyes to just above the tip.
+    down = np.clip((bridge[1] - y) / max(bridge[1] - nose[1], 0.5), -1, 2)
+    mid = np.exp(-(((down - 0.45) / 0.33) ** 2)) * np.exp(-((x / 1.15) ** 2)) * (L[:, 2] > nose[2] - 4)
+    D += s("nose_curve") * (0.75 * mid[:, None] * ez - 0.12 * g(nose, np.array([1.2, 0.9, 1.6])) * ey)
+    D += s("nose_bridge_width") * 0.75 * np.tanh(x / 0.7)[:, None] * (np.exp(-(((down - 0.4) / 0.45) ** 2)) * np.exp(-((x / 1.7) ** 2)) * smoothstep(nose[2] - 4.5, nose[2] - 2.5, L[:, 2]))[:, None] * ex
+    D += s("nose_root") * 0.5 * g(bridge + [0, 0.1, 0], np.array([1.1, 1.3, 2.5])) * ez
+    tip = g(nose - [0, 0.1, 0.3], np.array([1.5, 1.1, 1.8]))
+    D += s("nose_tip") * tip * [0, 0.65, 0.1]
+    D += s("nose_tip_size") * 0.4 * (L - nose + [0, 0, 1.0]) * g(nose - [0, 0.1, 0.4], np.array([1.2, 1.0, 1.4]))
+    for i in (48, 278):
+        D += s("nostril_height") * 0.55 * g(L[i] - [0, 0.3, 0.2], np.array([0.9, 0.9, 1.5])) * ey
+    D += s("mouth_depth") * 0.55 * g(mouth, np.array([3.0, 1.9, 4.0])) * ez
+    for k, above in (("upper_lip", 1), ("lower_lip", -1)):
+        part = smoothstep(0, 0.35, above * (y - mouth[1]))[:, None] * g(mouth, np.array([2.8, 1.15, 3.0]))
+        D += s(k) * 0.5 * part * [0, above, 0.55]
+    for i, bone_, in_, peak, sg in ((172, 50, 107, 105, -1), (397, 280, 336, 334, 1)):
+        D += s("jaw_height") * 1.3 * g(L[i], np.array([2.6, 2.6, 4.5])) * ey
+        cb = L[bone_] + [0.5 * sg, 0.5, -0.5]
+        D += s("cheekbones") * g(cb, np.array([2.2, 1.4, 3.0])) * [0.7 * sg, 0, 0.6]
+        D += s("cheekbone_height") * 1.1 * g(cb, np.array([2.6, 1.9, 4.0])) * ey
+        D += s("brow_spacing") * 0.6 * sg * g(L[in_], np.array([1.9, 1.1, 3.0])) * ex
+        D += s("brow_arch") * 0.6 * (g(L[peak], np.array([1.2, 1.0, 3.0])) - 0.5 * g(L[in_], np.array([1.0, 0.9, 3.0]))) * ey
     brow = L[BROW_R + BROW_L].mean(0)
     ridge = np.exp(-(((y - brow[1] + 0.1) / 1.1) ** 2)) * np.exp(-((x / 5.2) ** 4))
     D += s("brow_depth") * 0.95 * ridge[:, None] * ez
     top = smoothstep(brow[1] + 0.6, max(L[10, 1], brow[1] + 2.0), y)[:, None]
     D += s("forehead_height") * _FOREHEAD[0] * top * ey
     D += s("forehead_depth") * _FOREHEAD[1] * top * ez
+    D += s("forehead_width") * _FOREHEAD[2] * side * top * smoothstep(1.5, 4.5, np.abs(x))[:, None] * ex
     for ids, sg in (([187, 207, 213], -1), ([411, 427, 433], 1)):  # between the cheekbone, the mouth and the corner of the jaw
         D += s("cheek_hollow") * g(L[ids].mean(0), np.array([1.9, 2.1, 3.0])) * [-0.75 * sg, 0, -0.7]
     # However far a slider goes, neither half of the face may squeeze past the middle.
@@ -164,7 +229,7 @@ class HeadWarp:
     source: np.ndarray
     eyes: list  # [(centre, shift, radius)]
     chin_y: float
-    ears: list = field(default_factory=list)  # [(centre, scale, shift)]
+    ears: list = field(default_factory=list)  # [(centre, scale, shift, how pointed, how much higher, where its top is)]
     rbf: RBFInterpolator = field(repr=False, default=None)
     bare: bool = False  # press modelled hair flat, ready for a new style
     beard: str = "photo"
@@ -175,20 +240,29 @@ class HeadWarp:
     worn: list = field(default_factory=list)  # and other things worn
     masks: list = field(default_factory=list)  # those of them that hide the face behind them
     lids: np.ndarray | None = field(default=None, repr=False)  # how far `apply` last moved each vertex to raise or lower the eyelids
+    ears_at: list = field(default_factory=list)  # the same, even when nothing has been done to them
+    pins: np.ndarray | None = field(default=None, repr=False)  # points that hold the skull in place
     seam: object = None  # cKDTree of points where the head joins the body up near the jaw
 
     def raw(self, x):
-        d = self.rbf(x)
+        return self.place(x, self.rbf(x), self.eyes, self.eye_scale, self.ears)
+
+    def place(self, x, d, eyes, eye_scale, ears):
+        """Where points x go, given how far the face would carry them."""
         # Fade out down the neck so the collar and body never move. The jaw underside keeps its shape.
-        d *= smoothstep(self.chin_y - 5.5, self.chin_y - 0.5, x[:, 1])[:, None]
+        d = d * smoothstep(self.chin_y - 5.5, self.chin_y - 0.5, x[:, 1])[:, None]
         if self.seam is not None:
             d *= smoothstep(0.1, 3.0, self.seam.query(x)[0])[:, None]
         y = x + d
-        for c, scale, shift in self.ears:
+        for c, scale, shift, point, up, top in ears:
             q = (x - c) / [1.9, 4.0, 2.6]
             w = (1 - smoothstep(0.55, 1.25, np.linalg.norm(q, axis=1))) * smoothstep(0.0, 0.8, (x[:, 0] - c[0]) * np.sign(c[0]) + 1.0)
             y += w[:, None] * ((x - c) * (scale - 1) + shift)
-        for c, shift, r in self.eyes:
+            if point or up:  # the whole ear, top and all
+                w = smoothstep(-0.5, 0.25, (x[:, 0] - c[0]) * np.sign(c[0])) * (1 - smoothstep(2.6, 4.2, np.abs(x[:, 2] - c[2]))) * smoothstep(-6.0, -4.8, x[:, 1] - c[1])
+                w *= 1 - smoothstep(top + 0.2, top + 1.0, x[:, 1])
+                y += (w * up)[:, None] * [0, 1, 0] + (point * w * smoothstep(-0.2, 1, (x[:, 1] - c[1]) / (top - c[1])) ** 2)[:, None] * [0.5 * np.sign(c[0]), 2.2, -0.9]
+        for c, shift, r in eyes:
             rel = x - c
             r0 = np.linalg.norm(rel, axis=1)
             near = r0 < 2.2 * r
@@ -196,7 +270,7 @@ class HeadWarp:
                 continue
             q = y[near] - (c + shift)
             # Lids must stay the same distance off the eyeball or they clip through it on blinking.
-            hug = q / np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9) * r0[near, None] * self.eye_scale
+            hug = q / np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9) * r0[near, None] * eye_scale
             w = 1 - smoothstep(1.15 * r, 2.2 * r, r0[near])
             y[near] = c + shift + q * (1 - w[:, None]) + hug * w[:, None]
         return y
@@ -244,17 +318,25 @@ def _seam(b: Base):
     return cKDTree(p) if len(p) else None
 
 
+def _ear(sliders, side):
+    """Scale, shift, pointedness and height of the ear on one side."""
+    size, out, up, point = (float(np.clip(sliders.get(k, 0), -MOST, MOST)) for k in ("ear_size", "ear_out", "ear_height", "ear_point"))
+    return max(1 + 0.3 * size, 0.3), np.array([max(0.7 * out, -1.5) * np.sign(side), 0, 0]), max(point, -0.5), 0.9 * up
+
+
 def _ears(b: Base, sliders):
-    size, out = (float(np.clip(sliders.get(k, 0), -MOST, MOST)) for k in ("ear_size", "ear_out"))
-    if not size and not out:
-        return []
+    """[(centre, scale, shift, pointedness, height, where the top of it is)]"""
     found = []
     f = b.pos[np.unique(b.face.tris)]
     for s in (-1, 1):  # the widest part of the head just behind the cheeks
         z = b.lms[454 if s > 0 else 234, 2]
         p = f[(f[:, 1] > -7) & (f[:, 1] < 3) & (f[:, 2] < z + 1) & (f[:, 2] > z - 6)]
         c = p[np.argsort(-p[:, 0] * s)[: max(len(p) // 12, 6)]].mean(0) if len(p) else b.lms[454 if s > 0 else 234]
-        found.append((c - [0.6 * s, 0, 0], max(1 + 0.3 * size, 0.3), np.array([max(0.7 * out, -1.5) * s, 0, 0])))
+        c = c - [0.6 * s, 0, 0]
+        edge = f[((f[:, 0] - c[0]) * s > 0.25) & (np.abs(f[:, 2] - c[2]) < 3.5) & (np.abs(f[:, 1] - c[1]) < 5)]  # what stands out from the head
+        high = np.r_[c[1], np.sort(edge[edge[:, 1] > c[1], 1])]
+        gap = np.flatnonzero(np.diff(high) > 1.0)  # above it there may be hair just as far out
+        found.append((c, *_ear(sliders, s), max(high[gap[0]] if len(gap) else high[-1], c[1] + 1.0)))
     return found
 
 
@@ -275,7 +357,7 @@ def build(b: Base, neutral: np.ndarray | None, strength=1.0, sliders=None, photo
     push = max([abs(v) for v in (sliders or {}).values()] + [strength, 1.0])
     D *= np.minimum(1, 2.5 * push / np.maximum(n, 1e-9))
 
-    up = np.array([0, 1.2 * float(np.clip((sliders or {}).get("neck_length", 0), -2.5, MOST)), 0])
+    up = _up(sliders or {})
     D = D + up  # the whole head rises, and the neck stretches to follow
 
     eyes = []
@@ -312,10 +394,54 @@ def build(b: Base, neutral: np.ndarray | None, strength=1.0, sliders=None, photo
     V = np.concatenate([D[SKIN], drift])
     smooth = np.concatenate([np.full(468, 0.25), np.full(len(pins), 0.25)])
     rbf = RBFInterpolator(P, V, kernel="linear", smoothing=smooth, degree=0)
-    hand = L + slider_offsets(L, {"eye_size": (sliders or {}).get("eye_size", 0)})  # the eyeball grows with its lids
+    ears = _ears(b, sliders or {})
+    return HeadWarp(L + D, L, eyes, chin_y, ears if any((sliders or {}).get(k) for k in SECTIONS["Ears"]) else [], rbf, sliders=dict(sliders or {}), eye_scale=_eye_scale(L, sliders or {}), seam=_seam(b), pins=pins, ears_at=ears)
+
+
+def _eye_scale(L, sliders):
+    """The eyeball grows with its lids."""
+    hand = L + slider_offsets(L, {"eye_size": sliders.get("eye_size", 0)})
     around = lambda q: np.linalg.norm(q[EYE_L] - q[EYE_L].mean(0), axis=1).mean()
-    size = max(1 + 1.0 * (around(hand) / around(L) - 1), 0.6)
-    return HeadWarp(L + D, L, eyes, chin_y, _ears(b, sliders or {}), rbf, sliders=dict(sliders or {}), eye_scale=size, seam=_seam(b))
+    return max(around(hand) / around(L), 0.6)
+
+
+def _up(sliders):
+    return np.array([0, 1.2 * float(np.clip(sliders.get("neck_length", 0), -2.5, MOST)), 0])
+
+
+def fields(warp: HeadWarp, names, x, step=0.1):
+    """How far one whole step of each slider moves points x of the model as shipped, near where the sliders are now.
+
+    Returns {slider: (n, 3)} and {slider: [(shift, growth) of each eyeball]}."""
+    L, sl = warp.source, warp.sliders
+    top, bot = np.array(LIP_IN_TOP), np.array(LIP_IN_BOT)
+    ends = {}
+    for k in names:
+        a = float(np.clip(sl.get(k, 0), -MOST, MOST))
+        ends[k] = [{**sl, k: v} for v in (max(a - step, -MOST), min(a + step, MOST))]
+
+    def drive(s):  # what `build` feeds the warp, leaving out whatever the sliders don't change
+        D = slider_offsets(L, s)
+        D[top] = D[bot] = (D[top] + D[bot]) / 2
+        up = _up(s)
+        V = np.concatenate([D[SKIN] + up, (warp.pins - conform.CENTRE) * conform.prior(L, D) + skull_offsets(warp.pins, s) + up])
+        return V, [D[EYE_L if c[0] > 0 else EYE_R].mean(0) + up for c, _, _ in warp.eyes]
+
+    driven = {k: [drive(s) for s in pair] for k, pair in ends.items()}
+    P = np.concatenate([L[SKIN], warp.pins])
+    change = np.concatenate([hi[0] - lo[0] for lo, hi in driven.values()], 1)
+    moved = RBFInterpolator(P, change, kernel="linear", smoothing=0.25, degree=0)(x).reshape(len(x), -1, 3)
+    d0, out, balls = warp.rbf(x), {}, {}
+    for i, (k, (lo, hi)) in enumerate(driven.items()):
+        span = ends[k][1].get(k, 0) - ends[k][0].get(k, 0)
+        y, sizes = [], [_eye_scale(L, s) if k == "eye_size" else warp.eye_scale for s in ends[k]]
+        for sign, size, s in zip((-0.5, 0.5), sizes, ends[k]):
+            eyes = [(c, shift + sign * (h - l), r) for (c, shift, r), l, h in zip(warp.eyes, lo[1], hi[1])]
+            ears = [(c, *_ear(s, c[0]), top) for c, *_, top in warp.ears_at]
+            y.append(warp.place(x, d0 + sign * moved[:, i], eyes, size, ears if k.startswith("ear") else warp.ears))
+        out[k] = (y[1] - y[0]) / span
+        balls[k] = [((h - l) / span, (sizes[1] - sizes[0]) / span) for l, h in zip(lo[1], hi[1])]
+    return out, balls
 
 
 def lid_edges(b: Base, c, r):
@@ -339,25 +465,27 @@ def _close_lips(x, normal, L):
     return out
 
 
-def lids(sliders) -> tuple[float, float, float]:
-    """(upper lid closed, both opened, lower lid closed) as parts of the model's own eyelid movements, for the eyelid slider."""
-    v = float(sliders.get("eyelids", 0))
-    return min(0.5 * max(v, 0), 0.9), min(0.8 * max(-v, 0), 1.0), min(0.15 * max(v, 0), 0.2)
+def lids(sliders) -> dict:
+    """{(upper or lower, close or open): part of that movement of the model's own eyelids that they rest at}."""
+    up, low = (float(sliders.get(k, 0)) for k in ("eyelids", "lower_lids"))
+    return {("upper", "close"): min(0.5 * max(up, 0), 0.9), ("upper", "open"): min(0.8 * max(-up, 0), 1.0),
+            ("lower", "close"): min(0.15 * max(up, 0) + 0.45 * max(low, 0), 0.9), ("lower", "open"): min(0.8 * max(-up, 0) + 0.8 * max(-low, 0), 1.0)}
 
 
 def _lid_offsets(b: Base, J, sliders):
-    """Displacement (cm) of every vertex for the eyelid slider."""
+    """Displacement (cm) of every vertex for the eyelid sliders. The eyes stay as they are, so only more or less of them shows."""
     out = np.zeros_like(b.pos)
-    close, open_, lower = lids(sliders)
-    if not close and not open_:
+    much = lids(sliders)
+    if not any(much.values()):
         return out
     F = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)
     for me in b.mdl.meshes:
-        for fx in me.flexes:
-            k = {"close": lower if fx.name.startswith("lower") else close, "open": open_}.get(fx.lid, 0)
+        for fx in me.flexes if me.materialtype != 1 else ():
+            k = much.get(fx.lid, 0)
             if k:
                 out[fx.verts] += k * UNIT * np.einsum("nij,nj->ni", J[fx.verts], b.mdl.flex_deltas(fx)[0] @ F.T)
-    return out
+    far = np.min([np.linalg.norm(b.pos - c, axis=1) / r for c, r in eye_data(b)], 0)  # some of Valve's also stir the rest of the face
+    return out * (1 - smoothstep(1.7, 2.6, far))[:, None]
 
 
 def _rim(x, tris):
@@ -442,7 +570,7 @@ def apply(b: Base, warp: HeadWarp):
         c, shift, size = warp.eyes[k][0], warp.eyes[k][1], warp.eyes[k][2] * warp.eye_scale
         skin = pos[b.face.tris]
         skin = skin[np.linalg.norm(skin.mean(1) - c - shift, axis=1) < 2.2 * size]
-        x = _widen_eye(warp(b.pos[r], rigid_eye=k) + warp.lids[r], me.tris - me.start, c + shift, pos[lid_edges(b, c, warp.eyes[k][2])].reshape(-1, 3))
+        x = _widen_eye(warp(b.pos[r], rigid_eye=k), me.tris - me.start, c + shift, pos[lid_edges(b, c, warp.eyes[k][2])].reshape(-1, 3))
         pos[r] = _seat_eye(x, me.tris - me.start, c + shift, skin)
         J[r] = np.eye(3) * warp.eye_scale
     f = np.unique(b.face.tris)

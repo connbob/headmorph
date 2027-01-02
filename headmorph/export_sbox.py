@@ -63,8 +63,7 @@ def flex_fields(head: Head):
             d, side = m.flex_deltas(fx)
             d = np.einsum("nij,nj->ni", head.jac[fx.verts], d @ F.T) * UNIT
             if fx.name.startswith(("upper_", "lower_")):
-                close, open_, lower = lids_moved
-                d = d * (1 - {"close": lower if fx.name.startswith("lower") else close, "open": open_}.get(fx.lid, 0))
+                d = d * (1 - lids_moved.get(fx.lid, 0))
                 lids.append((fx.name, fx.verts, d))
                 continue
             # `side` runs 0..1 across the face and says how much each half of a pair moves a vertex.

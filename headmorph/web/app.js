@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "/static/vendor/OrbitControls.js";
 const { painter } = await import(`/static/paint.js${new URL(import.meta.url).search}`);  // never one kept from an older copy
+const { sculptor } = await import(`/static/sculpt.js${new URL(import.meta.url).search}`);
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -55,7 +56,28 @@ function lookAhead() {  // straight on, dropping any movement that was still dyi
 }
 function follow() { const m = middle(), d = m.clone().sub(centred); if (d.length() < 0.05) return; centred = m; orbit.target.add(d); camera.position.add(d); }
 lookAhead();
-$("home").onclick = () => { lookAhead(); lay.zoom = 1; lay.dx = lay.dy = 0; aim(); };
+$("home").onclick = () => { turning = null; lookAhead(); lay.zoom = 1; lay.dx = lay.dy = 0; aim(); };
+// Exact views: level with the head, straight from one side, and as close as the camera was.
+const VIEWS = [["◀ Side", 90, "The exact side of the head, facing left"], ["◀ Angled", 45, "Turned half way to the left"], ["Front", 0, "Straight on"],
+  ["Angled ▶", -45, "Turned half way to the right"], ["Side ▶", -90, "The exact side of the head, facing right"], ["Back", 180, "The back of the head"]];
+let turning = null;
+for (const [label, yaw, title] of VIEWS) $("views").append(el("button", { className: "btn", textContent: label, title, onclick: () => lookFrom(yaw) }));
+function lookFrom(yaw) {
+  const m = middle(), P = shown.place && new THREE.Matrix4().set(...shown.place), way = new THREE.Vector3(Math.sin(yaw * Math.PI / 180), 0, Math.cos(yaw * Math.PI / 180));
+  if (P) way.transformDirection(P);
+  orbit.enableDamping = false; orbit.update(); centred = m;
+  const off = camera.position.clone().sub(orbit.target), now = new THREE.Spherical().setFromVector3(off), goal = new THREE.Spherical().setFromVector3(way);
+  const round = (goal.theta - now.theta + 3 * Math.PI) % (2 * Math.PI) - Math.PI;  // the short way round
+  turning = { at: performance.now(), from: orbit.target.clone(), to: m, r: now.radius, phi: now.phi, dphi: goal.phi - now.phi, theta: now.theta, dtheta: round, long: matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 260 };
+}
+function turn() {
+  if (!turning) return;
+  const T = turning, t = Math.min(1, (performance.now() - T.at) / T.long), k = t * t * (3 - 2 * t);
+  orbit.target.lerpVectors(T.from, T.to, k);
+  camera.position.setFromSphericalCoords(T.r, T.phi + T.dphi * k, T.theta + T.dtheta * k).add(orbit.target);
+  if (t === 1) { turning = null; orbit.update(); orbit.enableDamping = true; }
+}
+orbit.addEventListener("start", () => { if (turning) { turning = null; orbit.enableDamping = true; } });
 scene.add(new THREE.HemisphereLight(0xdfe8ee, 0x55503f, 1.7));
 const key = new THREE.DirectionalLight(0xfff1dc, 2.3); key.position.set(-35, 45, 70); scene.add(key);
 const rim = new THREE.DirectionalLight(0xa8c4dd, 1.3); rim.position.set(50, 25, -50); scene.add(rim);
@@ -94,7 +116,7 @@ async function layPhoto() {
   lay.cam = c; lay.key = `${settings.base}|${version}|${pid}`; $("overlay").hidden = !lay.on; aim();
 }
 function setLay(on, pid) {
-  lay.on = on && hasPhotos; $("layBox").hidden = !lay.on; $("overlay").hidden = !lay.on || !lay.cam; orbit.enabled = !lay.on;
+  lay.on = on && hasPhotos; $("layBox").hidden = !lay.on; $("overlay").hidden = !lay.on || !lay.cam; orbit.enabled = !lay.on; $("views").hidden = lay.on;
   $("lay").setAttribute("aria-pressed", String(lay.on));
   if (lay.on) { if (pid) $("layPhoto").value = pid; lay.zoom = 1; lay.dx = lay.dy = 0; layPhoto(); }
   explain(); showCompare();
@@ -107,8 +129,8 @@ view.addEventListener("wheel", (e) => { if (!lay.on) return; e.preventDefault();
 view.addEventListener("contextmenu", (e) => e.preventDefault());
 function explain() {
   if (brush.on) return ($("keys").textContent = "Drag on the head to paint. Right-drag to turn it, scroll to zoom.");
-  $("keys").textContent = lay.on ? "Drag a dot to move that feature. Drag anywhere else to slide the picture, scroll to zoom."
-    : "Drag a dot to move that feature. Right-drag to turn, Shift + right-drag to slide, scroll to zoom.";
+  $("keys").textContent = lay.on ? "Drag on the face to shape it. Drag beside it to slide the picture, scroll to zoom."
+    : "Drag on the face to shape it. Drag beside it, or right-drag, to turn. Scroll to zoom.";
 }
 
 // ---- painting on the head
@@ -120,7 +142,7 @@ const brush = painter(renderer, {
 let paintShown = () => {};
 const ring = el("i", { className: "ring", hidden: true }); view.append(ring);
 function paintMode(on) {
-  brush.on = on; $("grips").hidden = on; ring.hidden = true; brush.leave(); hot = null; surface.style.cursor = "";
+  brush.on = on; sculpt.on = !on; sculpt.leave(); ring.hidden = true; brush.leave(); surface.style.cursor = "";
   if (on) still();
   buttons(); explain();
 }
@@ -136,60 +158,13 @@ function showRing(x, y) {
 }
 
 // ---- moving features by hand
-let grips = [], hot = null, held = null, built = {};  // built: the slider values the drawn head was made with
-const V = (a) => new THREE.Vector3(...a);
-const limit = (k) => (settings.extreme ? info.most : 1);
-const onScreen = (p) => { const q = p.clone().project(eye()); return [(q.x + 1) / 2 * view.clientWidth, (1 - q.y) / 2 * view.clientHeight, q.z]; };
-function setGrips(list) {
-  const ears = list.filter((g) => g.name === "Ear");
-  const mid = ears.length === 2 ? V(ears[0].at).add(V(ears[1].at)).multiplyScalar(0.5) : new THREE.Vector3(0, -2, -7);
-  $("grips").replaceChildren();
-  grips = list.map((g) => {
-    const dot = el("i"); dot.dataset.name = g.name; $("grips").append(dot);
-    const at = V(g.at), moves = Object.fromEntries(Object.entries(g.moves).map(([k, v]) => [k, V(v)]));
-    const wide = /head|Ear/.test(g.name) ? (g.name === "Ear" ? 3 : 7) : 2.2;
-    return { name: g.name, at, moves, dot, wide, out: at.clone().sub(mid).normalize() };
-  });
-  if (held) held.grip = grips[held.index]; else hot = null;
-}
-// How far a point tied to these sliders has moved since the head was last worked out.
-const shift = (g) => { const d = new THREE.Vector3(); for (const [k, v] of Object.entries(g.moves)) d.addScaledVector(v, (settings.sliders[k] || 0) - (built[k] || 0)); return d.clampLength(0, 4 + g.wide); };
-function drawGrips() {
-  const from = eye() === lens ? new THREE.Vector3().setFromMatrixPosition(lens.matrixWorld) : camera.position;
-  for (const g of grips) {
-    g.now = g.at.clone().add(shift(g));
-    const [x, y] = onScreen(g.now); g.x = x; g.y = y;
-    g.seen = g.out.dot(from.clone().sub(g.now).normalize()) > (g.name === "Ear" || /head/.test(g.name) ? -0.05 : 0.18);
-    g.dot.style.transform = `translate(${x}px,${y}px)`;
-    g.dot.className = `${g.seen ? "on" : ""} ${g === hot ? "hot" : ""} ${x > view.clientWidth - 540 && x > view.clientWidth * 0.55 ? "flip" : ""}`;
-  }
-}
-// Until the real result arrives, bend the drawn head roughly the same way.
-let bent = "";
-function bend() {
-  const moved = grips.map((g) => [g, shift(g)]).filter(([, d]) => d.lengthSq() > 1e-5), sign = JSON.stringify(moved.map(([g, d]) => [g.name, d.toArray()]));
-  if (sign === bent) return;
-  bent = sign;
-  for (const m of head.children) {
-    if (m.name === "body" || m.name === "neck") continue;
-    const p = m.geometry.attributes.position, a = p.array;
-    m.userData.rest ??= a.slice();
-    const r = m.userData.rest;
-    a.set(r);
-    for (const [g, d] of moved) for (let i = 0; i < a.length; i += 3) {
-      const q = ((r[i] - g.at.x) ** 2 + (r[i + 1] - g.at.y) ** 2 + (r[i + 2] - g.at.z) ** 2) / (g.wide * g.wide);
-      if (q > 7) continue;
-      const w = Math.exp(-q); a[i] += d.x * w; a[i + 1] += d.y * w; a[i + 2] += d.z * w;
-    }
-    p.needsUpdate = true;
-  }
-}
+const words = {};  // what each slider is called and does
+const sculpt = sculptor({
+  view, eye, head, place: () => (shown.place ? new THREE.Matrix4().set(...shown.place) : null), words, said: (t) => hint(t), extreme: () => settings.extreme,
+  values: () => settings.sliders, set: (k, v) => (settings.sliders[k] = v), changed: () => { syncers.forEach((f) => f()); refresh(350, true); }, done: () => refresh(0),
+  load: (names, mark) => getJson(`sessions/${session}/moves?mark=${mark}&names=${names}`),
+});
 const where = (e) => { const r = view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-function nearest(x, y, reach) {
-  let best = null, d = reach;
-  for (const g of grips) if (g.seen) { const k = Math.hypot(g.x - x, g.y - y); if (k < d) { d = k; best = g; } }
-  return best;
-}
 let slide = null;
 const surface = renderer.domElement;
 view.addEventListener("pointerdown", (e) => {
@@ -198,14 +173,9 @@ view.addEventListener("pointerdown", (e) => {
     still();
     if (brush.down(...where(e))) { e.stopPropagation(); e.preventDefault(); document.activeElement?.blur?.(); surface.setPointerCapture(e.pointerId); return; }
   }
-  const [x, y] = where(e), g = e.button === 0 && !brush.on ? nearest(x, y, e.pointerType === "touch" ? 26 : 15) : null;
-  if (g) {
-    e.stopPropagation(); e.preventDefault(); document.activeElement?.blur?.();
-    held = { index: grips.indexOf(g), grip: g, x, y, id: e.pointerId, start: Object.fromEntries(Object.keys(g.moves).map((k) => [k, settings.sliders[k] || 0])) };
-    // How far each slider carries this point across the screen.
-    const p = g.now.clone(), [x0, y0] = onScreen(p);
-    held.pull = Object.entries(g.moves).map(([k, v]) => { const [x1, y1] = onScreen(p.clone().addScaledVector(v, 0.1)); return [k, (x1 - x0) * 10, (y1 - y0) * 10]; });
-    hot = g; $("grips").classList.add("held"); surface.setPointerCapture(e.pointerId);
+  const [x, y] = where(e);
+  if (e.button === 0 && !brush.on && sculpt.down(x, y, e.pointerType === "touch")) {
+    e.stopPropagation(); e.preventDefault(); document.activeElement?.blur?.(); surface.setPointerCapture(e.pointerId);
   } else if (lay.on) { slide = [x, y]; surface.setPointerCapture(e.pointerId); }
 }, true);
 view.addEventListener("pointermove", (e) => {
@@ -215,37 +185,28 @@ view.addEventListener("pointermove", (e) => {
     if (e.target !== surface) { ring.hidden = true; brush.leave(); return; }
     for (const p of brush.busy ? (e.getCoalescedEvents?.() || [e]).slice(-6) : [e]) brush.move(...where(p));
     showRing(x, y);
-  } else if (held) {
-    e.stopPropagation();
-    // The smallest slider changes that bring the point under the pointer.
-    const P = held.pull, dx = x - held.x, dy = y - held.y, soft = 0.02 * Math.max(...P.map(([, a, b]) => a * a + b * b)) + 1e-6;
-    const n = P.length, a = P.map(([, x, y], i) => P.map(([, u, v], j) => x * u + y * v + (i === j ? soft : 0))), b = P.map(([, x, y]) => x * dx + y * dy);
-    const s = n === 1 ? [b[0] / a[0][0]] : (() => { const D = a[0][0] * a[1][1] - a[0][1] * a[1][0]; return [(b[0] * a[1][1] - a[0][1] * b[1]) / D, (a[0][0] * b[1] - b[0] * a[1][0]) / D]; })();
-    let over = false;
-    P.forEach(([k], i) => {
-      const most = limit(k), v = held.start[k] + s[i], c = Math.max(-most, Math.min(most, v));
-      if (Math.abs(v) > most + 0.15) over = true;
-      settings.sliders[k] = Math.round(c * 100) / 100;
-    });
-    if (over && !settings.extreme) hint("That's as far as it goes. Tick “Crazy features” on the Shape tab to go much further.");
-    syncers.forEach((f) => f()); refresh(160);
+  } else if (sculpt.busy) { e.stopPropagation(); sculpt.move(x, y);
   } else if (slide) {
     lay.dx -= (x - slide[0]) / lay.k; lay.dy -= (y - slide[1]) / lay.k; slide = [x, y]; aim();
-  } else if (!e.buttons) { hot = nearest(x, y, 15); surface.style.cursor = hot ? "grab" : ""; }
+  } else if (!e.buttons) { if (e.target !== surface) sculpt.leave(); else surface.style.cursor = sculpt.hover(x, y) ? "grab" : ""; }
 }, true);
 for (const n of ["pointerup", "pointercancel"]) view.addEventListener(n, (e) => {
   slide = null;
   if (brush.busy) { e.stopPropagation(); brush.up(); return; }
-  if (!held) return;
-  e.stopPropagation(); held = null; hot = null; $("grips").classList.remove("held"); refresh(0);
+  if (!sculpt.busy) return;
+  e.stopPropagation(); sculpt.up();
 }, true);
 
-view.addEventListener("pointerleave", () => { ring.hidden = true; brush.leave(); });
+view.addEventListener("pointerleave", () => { ring.hidden = true; brush.leave(); sculpt.leave(); });
 explain();
 
 let expression = null, expressionOn = {}, exprStart = 0;
 
-function showHead(data) {
+async function showHead(data) {
+  const pictures = new Map(await Promise.all([...new Set(data.parts.flatMap((p) => [p.tex, p.bump]).filter(Boolean))].map(async (src) => {
+    const im = new Image(); im.src = src; await im.decode().catch(() => null); return [src, im];  // ready before the old head goes, so nothing flickers
+  })));
+  sculpt.leave();
   for (const m of [...head.children]) { m.geometry.dispose(); m.material.map?.dispose(); m.material.normalMap?.dispose(); m.material.dispose(); head.remove(m); }
   for (const p of data.parts) {
     const g = new THREE.BufferGeometry();
@@ -260,7 +221,7 @@ function showHead(data) {
     }
     const mat = new THREE.MeshPhysicalMaterial({ roughness: p.kind === "eye" ? 0.25 : 0.6, color: p.tex ? 0xffffff : 0x777777 });
     const load = (src) => {
-      const t = new THREE.TextureLoader().load(src);
+      const t = new THREE.Texture(pictures.get(src)); t.needsUpdate = true;
       t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
       return t;
     };
@@ -293,9 +254,9 @@ function showCompare() { $("compare").hidden = !comparing || !hasPhotos || lay.o
 $("cmp").onclick = () => { if (!hasPhotos) return hint("Add a photo first."); comparing = !comparing; showCompare(); };
 
 renderer.setAnimationLoop((t) => {
-  orbit.update();
+  turn(); orbit.update();
   for (const m of head.children) {
-    if (!m.morphTargetDictionary) continue;
+    if (!m.morphTargetDictionary || m.name === "glow") continue;
     for (const [n, i] of Object.entries(m.morphTargetDictionary)) {
       let goal = n === expression ? 1 : 0;
       const dt = (t - exprStart) / 1000;
@@ -305,7 +266,7 @@ renderer.setAnimationLoop((t) => {
       m.morphTargetInfluences[i] += (goal - m.morphTargetInfluences[i]) * 0.3;
     }
   }
-  if (info) { drawGrips(); bend(); }
+  if (info) sculpt.frame(t);
   renderer.render(scene, eye());
 });
 
@@ -336,9 +297,9 @@ addEventListener("keydown", (e) => {
 let busy = false, dirty = false, timer, waiting = 0, hintTimer;
 function status(text, bad = false) { $("status").hidden = !text; $("status").textContent = text || ""; $("status").classList.toggle("bad", bad); }
 function hint(text) { $("hint").textContent = text; $("hint").hidden = false; clearTimeout(hintTimer); hintTimer = setTimeout(() => ($("hint").hidden = true), 6000); }
-function refresh(delay = 140) {
+function refresh(delay = 140, calm = false) {  // calm: the head already shows the change, so wait for a pause
   note(); persist(); clearTimeout(timer);
-  const t = performance.now(); waiting ||= t;  // keep up during a long drag as well
+  const t = performance.now(); if (calm) waiting = t; else waiting ||= t;  // keep up during a long drag as well
   timer = setTimeout(run, Math.max(0, Math.min(delay, waiting + 450 - t)));
 }
 async function run() {
@@ -350,9 +311,8 @@ async function run() {
   const sent = structuredClone(settings);
   try {
     const d = await getJson(`sessions/${session}/preview`, { json: sent });
-    built = sent.sliders; bent = "";
-    showHead(d); buildBar(d.expressions); setGrips(d.handles);
-    shown = d; follow(); aim(); tellAddons();
+    await showHead(d); shown = d; sculpt.show(d, sent.sliders); buildBar(d.expressions);
+    follow(); aim(); tellAddons();
     for (const k of ["iris", "hair", "skin"]) if (!settings[k] && d[k]) { $(k).value = d[k]; $(k + "Hex").value = d[k]; }
     $("credit").hidden = !d.credit; $("credit").textContent = d.credit;
     $("matched").hidden = settings.hair_style !== "photo";
@@ -781,6 +741,7 @@ function paintControls(parent) {
 const story = (id) => !/^(fe)?male_/.test(id);
 const ownClothes = () => (settings.body === "auto" ? story(settings.base) : !["male", "female"].includes(settings.body));
 function buildControls() {
+  for (const list of Object.values(info.sections)) for (const [k, ends] of Object.entries(list)) words[k] = [info.sliders[k], ...ends];
   $("bases").replaceChildren(...info.bases.map((b) => {
     const n = el("button", { title: b.label }, el("img", { src: `/api/bases/${b.id}.jpg`, alt: b.label, loading: "lazy" }));
     n.dataset.id = b.id; n.onclick = () => { pickBase(b.id); syncers.forEach((f) => f()); refresh(0); };
@@ -822,16 +783,30 @@ function buildControls() {
     settings.strength = Math.min(settings.strength, 1.5);
     for (const k in settings.sliders) settings.sliders[k] = Math.max(-1, Math.min(1, settings.sliders[k]));
   });
-  $("crazy").append(el("p", { className: "dim", textContent: `Lets every slider here, and the dots on the head, go ${info.most} times further.` }));
-  for (const [k, label] of Object.entries(info.sliders))
-    syncers.push(slider(info.skull.includes(k) ? $("skull") : $("shape"), label, () => settings.sliders[k] || 0, (v) => (settings.sliders[k] = v), -1, 1, 0.05, [-info.most, info.most]));
-  for (const box of [$("shape"), $("skull")]) {
-    const b = el("button", { className: "btn", textContent: "Reset these sliders" });
-    b.onclick = () => {
-      for (const k in info.sliders) if (info.skull.includes(k) === (box.id === "skull")) delete settings.sliders[k];
-      syncers.forEach((f) => f()); refresh(0);
-    };
-    icon(b, "arrow_refresh"); box.append(b);
+  $("crazy").append(el("p", { className: "dim", textContent: `Lets every slider here go ${info.most} times further. Dragging on the face keeps to the usual range.` }));
+  const redo = () => { syncers.forEach((f) => f()); refresh(0); };
+  $("crazy").after(el("div", { className: "choices" },
+    Object.assign(el("button", { className: "btn", textContent: "Surprise me", title: "A random shape" }), { onclick: () => {
+      for (const k in info.sliders) settings.sliders[k] = Math.round((Math.random() + Math.random() - 1) * 80) / 100;  // mostly small changes
+      redo();
+    } }), Object.assign(el("button", { className: "btn", textContent: "Mix it up a little", title: "Small random changes to the shape as it is" }), { onclick: () => {
+      for (const k in info.sliders) { const v = settings.sliders[k] || 0; if (Math.abs(v) <= 1) settings.sliders[k] = Math.round(Math.max(-1, Math.min(1, v + (Math.random() - 0.5) * 0.4)) * 100) / 100; }
+      redo();
+    } }), Object.assign(el("button", { className: "btn", textContent: "Reset shape" }), { onclick: () => { settings.sliders = {}; redo(); } })));
+  const opened = new Set(JSON.parse(localStorage.getItem("headmorph_open") || '["Eyes","Nose"]'));
+  for (const [part, list] of Object.entries(info.sections)) {
+    const body = el("div", { className: "stack" }), box = el("details", { className: "cat", open: opened.has(part) }, el("summary", { textContent: part }), body);
+    box.ontoggle = () => { opened[box.open ? "add" : "delete"](part); localStorage.setItem("headmorph_open", JSON.stringify([...opened])); };
+    $("shape").append(box);
+    const give = (values) => { for (const k in list) delete settings.sliders[k]; Object.assign(settings.sliders, values); sculpt.need(Object.keys(list)); redo(); };
+    if (info.shapes[part]) body.append(el("div", { className: "choices four" }, ...Object.entries(info.shapes[part]).map(([name, values]) => Object.assign(el("button", { className: "btn", textContent: name }), { onclick: () => give(values) }))));
+    for (const [k, [minus, plus]] of Object.entries(list)) {
+      syncers.push(slider(body, info.sliders[k], () => settings.sliders[k] || 0, (v) => (settings.sliders[k] = v), -1, 1, 0.01, [-info.most, info.most], "%",
+        (wait) => { sculpt.need([k]); refresh(wait ?? 300, true); }));
+      const row = body.lastElementChild; row.classList.add("ends"); row.append(el("small", { textContent: minus }), el("small", { textContent: plus }));
+      row.onpointerenter = () => sculpt.light([k]); row.onpointerleave = () => sculpt.light(null);
+    }
+    const b = el("button", { className: "btn", textContent: "Reset these sliders" }); b.onclick = () => give({}); icon(b, "arrow_refresh"); body.append(b);
   }
   syncers.push(slider($("likeness"), "Face", () => settings.strength, (v) => (settings.strength = v), 0, 1.5, 0.05, [0, info.most]));
   add("likeness", "outline", "Skull", 0, 1);

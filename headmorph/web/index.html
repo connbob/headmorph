@@ -47,6 +47,7 @@
       <button class="btn" id="redo" data-icon="arrow_redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
       <button class="btn" id="home" data-icon="camera" title="Look at the head from the front again">Reset view</button>
     </div>
+    <div class="tools views" id="views" role="group" aria-label="Look from"></div>
     <div class="lay" id="layBox" hidden>
       <label class="row">Photo <select class="field" id="layPhoto"></select></label>
       <label class="row grow">See-through <input type="range" id="layFade" min="0" max="1" step="0.02" value="0.5"></label>
@@ -85,8 +86,7 @@
     <div class="sheet" data-page="shape" role="tabpanel" hidden>
       <details class="cat" open><summary>Likeness to photos</summary><div class="stack" id="likeness"></div></details>
       <div class="stack crazy" id="crazy"></div>
-      <details class="cat" open><summary>Face</summary><div class="stack" id="shape"></div></details>
-      <details class="cat" open><summary>Head, ears and neck</summary><div class="stack" id="skull"></div></details>
+      <div class="stack" id="shape"></div>
     </div>
     <div class="sheet" data-page="paint" role="tabpanel" hidden>
       <details class="cat" open><summary>Paint on the head</summary><div class="stack" id="paintBox"></div></details>

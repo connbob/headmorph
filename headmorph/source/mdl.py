@@ -35,12 +35,12 @@ class Flex:
     record: int = 0  # byte offset of the flex itself
 
     @property
-    def lid(self) -> str | None:
-        """For the movement of an eyelid, whether it is the half that closes the eye or the half that opens it."""
+    def lid(self) -> tuple[str, str] | None:
+        """For the movement of an eyelid: which one, and whether it is the half that closes the eye or the half that opens it."""
         part = self.name.split("_")[0]
         if part not in ("upper", "lower") or not (self.targets[0] < -5 or self.targets[3] > 5):
             return None
-        return "close" if (part == "upper") == (self.targets[0] < -5) else "open"
+        return part, "close" if (part == "upper") == (self.targets[0] < -5) else "open"
 
 
 @dataclass
@@ -270,11 +270,11 @@ class Mdl:
                 va["delta"] = np.einsum("nij,nj->ni", jac[fx.verts], va["delta"].astype("f4"))
                 self.mdl[s] = va.tobytes()
 
-    def shorten_lids(self, close: float, open_: float, lower: float = 0.0):
+    def shorten_lids(self, rest: dict):
         """Take off the part of each eyelid's movement that its resting place already includes. See `morph.lids`."""
         for mesh in self.meshes:
             for fx in mesh.flexes:
-                k = {"close": lower if fx.name.startswith("lower") else close, "open": open_}.get(fx.lid, 0)
+                k = rest.get(fx.lid, 0)
                 if k:
                     s = slice(fx.offset, fx.offset + 16 * fx.count)
                     va = np.frombuffer(bytes(self.mdl[s]), VERTANIM).copy()

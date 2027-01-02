@@ -62,6 +62,7 @@ class Session:
         self.job: dict | None = None  # {"label", "progress"} or {"error"}
         self.face = None
         self.cache: tuple | None = None
+        self.drawn: tuple | None = None  # what the page is showing: (its mark, head, the vertices of each part, rotation)
         self.used = self.created = time.time()
         self.name = ""
         self.settings: dict | None = None  # as last sent by the page
@@ -444,9 +445,10 @@ def preview(h: pipeline.Head) -> dict:
     shapes = pipeline.stage("expressions", [h.pos], lambda: export_sbox.morphs(h))
     combo = {n: sum(shapes[k] * w for k, w in parts.items()) for n, parts in EXPRESSIONS.items()}
     at = bodies.scene(h, h.settings.body, h.settings.outfit)
-    parts = []
+    parts, layout = [], []
     for kind, pos, normal, u, tris, tex, alpha, moves, name in drawn(h, at):
         used, inv = np.unique(tris, return_inverse=True)
+        layout.append((next((i for i, x in enumerate((at.pos, *at.extras)) if x is pos), None), used))
         bump = h.relief if kind == "face" else None
         parts.append(dict(kind=kind, name=name, pos=b64(pos[used]), normal=b64(normal[used]), uv=b64(u[used]), index=b64(inv.reshape(-1), "<u4"),
                           tex=None if tex is None else png(tex) if alpha else jpeg(tex), alpha=alpha, bump=png(bump[..., :3]) if bump is not None else None,
@@ -456,10 +458,12 @@ def preview(h: pipeline.Head) -> dict:
     k_, R, t = geometry.similarity(h.pos[f[::7]], at.pos[f[::7]])
     place = np.eye(4)
     place[:3, :3], place[:3, 3] = k_ * R, t
-    grips = [dict(name=g["name"], at=[round(float(x), 3) for x in k_ * R @ g["at"] + t],
-                  moves={k: [round(float(x), 4) for x in R @ v] for k, v in g["moves"].items()}) for g in handles.find(h)]
+    turned = lambda m: {k: [round(float(x), 4) for x in k_ * R @ v] for k, v in m.items()}
+    grips = [dict(name=g["name"], at=[round(float(x), 3) for x in k_ * R @ g["at"] + t], reach=g["reach"], middle=g["middle"], front=turned(g["front"]), side=turned(g["side"]))
+             for g in handles.find(h)]
+    h.on_page = uuid.uuid4().hex[:12], h, layout, k_ * R
     hexc = lambda c: None if c is None else "#" + "".join(f"{int(min(max(x, 0), 1) * 255):02x}" for x in c)
-    return dict(parts=parts, iris=hexc(h.iris), hair=hexc(h.hair_rgb), skin=hexc(h.cmap.dst if h.cmap else None),
+    return dict(mark=h.on_page[0], parts=parts, iris=hexc(h.iris), hair=hexc(h.hair_rgb), skin=hexc(h.cmap.dst if h.cmap else None),
                 expressions=list(EXPRESSIONS), credit=pipeline.credit(h), names=_tags(h.settings), handles=grips, place=[round(float(x), 5) for x in place.ravel()], matched=scalp.DONORS.get(h.matched, ""))
 
 
@@ -572,7 +576,7 @@ def info(request: Request):
     except FileNotFoundError as e:
         bases, problem = [], str(e)
     local = is_local(request)
-    return dict(bases=bases, problem=problem, sliders=morph.SLIDERS, skull=list(morph.SKULL_SLIDERS), outfits=bodies.OUTFITS,
+    return dict(bases=bases, problem=problem, sliders=morph.SLIDERS, sections={k: {n: v[1:] for n, v in x.items()} for k, x in morph.SECTIONS.items()}, shapes=morph.SHAPES, outfits=bodies.OUTFITS,
                 bodies=bodies.available() if bases else {}, hair=wear.HAIR, beards=wear.BEARD, accessories=accessories.available() if bases else {}, npcs={k: v[0] for k, v in export_gmod.NPCS.items()}, most_pack=MAX_PACK, donors=scalp.DONORS, most=morph.MOST, wear_most=accessories.MOST, local=local, lan=access.lan, window=access.window,
                 can_install=local and problem is None and vpk.gmod_addons_dir() is not None)
 
@@ -973,9 +977,23 @@ def make_preview(sid: str, body: SettingsIn):
     try:
         with work:
             h = s.head(body.settings(512))
-            return preview(h) | {"paint": {"version": s.paint_version, "base": h.base.key, "parts": list(h.paint)}}
+            out = preview(h)
+            s.drawn = h.on_page
+            return out | {"paint": {"version": s.paint_version, "base": h.base.key, "parts": list(h.paint)}}
     except LookupError as e:
         raise HTTPException(422, str(e.args[0]) if e.args else "Something chosen from an addon can't be used.") from e
+
+
+@app.get("/api/sessions/{sid}/moves")
+def slider_moves(sid: str, mark: str, names: str):
+    """What one step of each slider does to every point of the head the page is showing, in `scale` cm."""
+    s = get(sid)
+    if s.drawn is None or s.drawn[0] != mark:
+        raise HTTPException(409, "The head has changed since.")
+    _, h, layout, turn = s.drawn
+    found = handles.moves(h, names.split(",")[: len(morph.SLIDERS)])
+    small = lambda d: b64(np.clip(d @ turn.T * 1000, -32767, 32767).round(), "<i2")
+    return dict(scale=0.001, moves={k: [None if i is None or not np.abs(d[i][used]).max() > 5e-4 else small(d[i][used]) for i, used in layout] for k, d in found.items()})
 
 
 @app.post("/api/sessions/{sid}/export")
