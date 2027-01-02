@@ -436,7 +436,7 @@ def test_a_swapped_head_has_a_neck_all_round(content, key, body):
     """Looking level at the middle of the neck from any side, there is skin or clothing, never daylight."""
     h = make(base=key, body=body, hair_style="bald")
     s = bodies.scene(h, body, "group01")
-    meshes = [(s.pos, h.base.face.tris)] + [(p[0], p[3]) for p in s.body] + [(q, e.tris) for q, e in zip(s.extras, h.extras)]
+    meshes = [(s.pos, h.base.face.tris)] + [(p[0], p[3]) for p in s.body] + [(q, e.tris) for (q, _), e in zip(s.extras, h.extras)]
     for up in (-1.5, 0, 1.5, 3):
         for turn in range(0, 360, 30):
             o = np.array([0, h.warp.chin_y + up, -9.0])

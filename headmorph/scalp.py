@@ -11,10 +11,10 @@ from functools import lru_cache
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter, gaussian_filter1d, maximum_filter
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, maximum_filter, minimum_filter1d
 from scipy.spatial import cKDTree
 
-from . import paths, raster, wear
+from . import necks, paths, raster, wear
 from .conform import CENTRE
 from .geometry import similarity
 from .wear import Extra, _unit, conform_step
@@ -50,23 +50,16 @@ def _guide():
 class Dome:
     """The bald skull of one head. Usable wherever `wear.Skull` is."""
 
-    def __init__(self, L, face, warp=None, source=None, earless=False, slim=1.0, nape=None):
+    def __init__(self, L, face, warp=None, source=None, earless=False, neck=None):
         """L: finished landmarks. face: finished vertices of the face mesh, for meeting the skin at the hairline.
         warp, source: carry the guide skull through the same shape changes as the face. earless: hair that is part of
-        the head hides its ears and hairline, so the skin there says nothing about the skull. slim: how thick its neck is
-        beside the guide's, for heads whose own neck is hidden at the back. nape: points on a real neck to follow instead."""
+        the head hides its ears and hairline, so the skin there says nothing about the skull. neck: a `necks.Neck` to carry
+        on down at the back, if the back of the neck is to be covered as well."""
         pts, lms, whole = _guide()
         s, R, t = similarity(lms[:468], (L if source is None else source)[:468])
-        whole = whole[wear._ear_zone(whole, lms) < 0.3]
-        pts, whole = s * pts @ R.T + t, s * whole @ R.T + t
-        if slim != 1:
-            chin = (L if source is None else source)[152, 1]
-            k = 1 + (slim - 1) * conform_step(chin + 6, chin + 1, whole[:, 1])
-            whole = np.stack([whole[:, 0] * k, whole[:, 1], -7.5 + (whole[:, 2] + 7.5) * k], 1)
-        if nape is not None:
-            whole = np.concatenate([whole[whole[:, 1] > nape[:, 1].max() + 0.5], nape])
+        pts = s * pts @ R.T + t
         if warp is not None:
-            pts, whole = warp(pts), warp(whole)
+            pts = warp(pts)
         d = pts - CENTRE
         r = np.linalg.norm(d, axis=1)
         A = _terms(d / r[:, None])
@@ -76,18 +69,18 @@ class Dome:
         d = face - CENTRE
         flap = (wear._ear_zone(face, L) > 0.3) & (np.linalg.norm(d, axis=1) - self._smooth(_unit(d)) > 0.7)
         self.skin = wear.Skull(face[~flap])  # without the ears themselves
-        self.neck = wear.Skull(whole, 0.0 if nape is None else 7.0)
-        self.low = L[152, 1] - 4.8  # how far down the nape the cap reaches, when it does
-        self.nape = False
-        self.join = None if nape is None else (whole[-len(nape):, 1].max() - 2.0)  # below here the body's own neck covers it
-        self.earless = earless
-        self.side = (112, 134)  # degrees round from the face where covering the neck starts
+        self.neck, self.nape = neck, neck is not None
+        self.low = L[152, 1] - 8.5  # how far down the nape the cap reaches, when it does
+        self.earless, self.cloth = earless, None  # cloth: points on clothing that is part of the head, which stays as it is
+        self.side = (82, 100) if earless else (108, 130)  # degrees round from the face where covering the neck starts
         self.az = np.linspace(-np.pi, np.pi, 145)
         rim = wear._direction(self.az, self.edge(self.az))
         gap = self.skin.radius(rim) - self._smooth(rim)
         gap = np.clip(gap, -1.5, 1.2)
         if earless:
             gap = np.minimum(gap, 0.1)  # that is hair
+        if self.nape:
+            gap += (np.clip(neck.reach(CENTRE, rim) - self._smooth(rim), -4, 1.2) - gap) * conform_step(*np.radians([115, 140]), np.abs(self.az))
         self.gap = gaussian_filter1d(gap[:-1], 2.0, mode="wrap")
         self.gap = np.r_[self.gap, self.gap[0]]
 
@@ -122,19 +115,16 @@ class Dome:
     @wear._by_direction
     def _radius(self, n):
         az, u = self.place(n)
-        k = conform_step(0.94, 1.06, u)
         w = self.behind(az)
+        k = conform_step(0.94 - 0.08 * w, 1.06 + 0.1 * w, u)
         out = self.skin.radius(n)
         bald = self.bald(n)
         if self.earless:
             out = np.where(u < 1.3, np.minimum(out, bald), out)
         if self.nape:
-            neck = self.neck.radius(n)
-            if self.side[0] > 90 and not self.earless:  # no wider than their own neck. A head that is open there has none to go by
-                neck = np.minimum(neck, out + 0.12)
-            if self.earless:  # its own skin there is hidden, or a mass of hair
-                w = np.maximum(w, conform_step(*np.radians([78, 90]), np.abs(az)) * conform_step(1.0, 1.1, u))
-            out = out * (1 - w) + neck * w
+            far = self.neck.reach(CENTRE, n)
+            m = conform_step(9.5, 5.5, CENTRE[1] + n[..., 1] * far - self.neck.chin)  # behind the ears it is still skull
+            out = out * (1 - w) + (bald + (far - bald) * m) * w
         return bald * (1 - k) + out * k
 
     def at(self, n, lift=0.0):
@@ -164,34 +154,25 @@ class Dome:
         want = self.bald(n) - 0.35 * conform_step(0.99, 0.88, u)
         out = np.where(u < 1.02, r + np.minimum(want - r, 0) * k + np.maximum(want - r, 0) * k * (u < 0.96), r)
         if self.nape:
+            near = conform_step(*np.radians([self.side[0] - 30, self.side[0] - 12]), np.abs(az)) * conform_step(1.05, 1.2, u) * (1 - wear._ear_zone(pos, self.L))
             w = self.behind(az) * (u > 0.8) * conform_step(self.low - 1.4, self.low - 0.3, pos[:, 1])
             out = out * (1 - w) + np.minimum(out, self.radius(n) - 0.45) * w
         if self.earless:  # a mass of hair over the ears
             zone = np.maximum(conform_step(0.0, 0.5, wear._ear_zone(pos, self.L)), conform_step(1.25, 1.12, u) * (1 - self.behind(az)))
             out = out * (1 - zone) + np.minimum(out, self.bald(n) - 0.05) * zone
             zone = conform_step(*np.radians([78, 90]), np.abs(az)) * conform_step(0.95, 1.05, u)  # and hanging below them
-            out = out * (1 - zone) + np.minimum(out, self.neck.radius(n) - 0.05) * zone
+            out = out * (1 - zone) + np.minimum(out, self.neck.reach(CENTRE, n) - 0.05) * zone
         y = self.tuck(CENTRE + n * out[:, None])
+        if self.nape:  # one shape with the cover where the two meet. Level, or folds of skin would pass each other
+            up, way, far = self.neck.find(y)
+            low = conform_step(6.5, 4.5, up)
+            level = self.neck.radius(up, way)
+            g = 1 + (np.clip(level - far, -0.8, 2.5 * low) * near * (1 - w) + np.minimum(level - 0.45 - far, 0) * w * low) / np.maximum(far, 1)
+            mid = necks.middle(up)
+            y[:, 0], y[:, 2] = y[:, 0] * g, mid + (y[:, 2] - mid) * g
         if self.nape:  # and forward, away from whatever covers it
             y[:, 2] += 1.4 * conform_step(*np.radians([116, 136]), np.abs(az)) * conform_step(0.9, 1.05, u) * conform_step(self.low - 2.2, self.low - 1.0, pos[:, 1])
         return y
-
-
-def slimness(b) -> float:
-    """How thick this head's neck is, seen from the front, beside the guide's."""
-    from . import base
-
-    ref = base.load("male_04")
-
-    def width(m):
-        ids = np.unique(np.concatenate([me.tris.ravel() for me, k in zip(m.mdl.meshes, m.kinds)
-                                        if len(me.tris) and (k == "face" or k == "body" and "skin" in m.material(me).lower())]))
-        p, chin = m.pos[ids], m.lms[152, 1]
-        p = p[(p[:, 1] < chin + 0.8) & (p[:, 1] > chin - 2.5) & (p[:, 2] > -9)]
-        return np.percentile(np.abs(p[:, 0]), 97) if len(p) > 8 else None
-    a, c = width(b), width(ref)
-    s = similarity(ref.lms[:468], b.lms[:468])[0]
-    return float(np.clip(a / (c * s), 0.7, 1.0)) if a else 1.0
 
 
 def iron(b, pos, normal, dome):
@@ -222,7 +203,8 @@ def iron(b, pos, normal, dome):
     want = (far[i] * w).sum(1) / w.sum(1)
     want = np.where(r[on] < want - 0.5, want - 0.03, want)  # turned-in edges lie flat just beneath, or they leave a groove
     out, lit = pos.copy(), normal.copy()
-    out[ids[on]] = CENTRE + n[on] * (r[on] + (want - r[on]) * k[on])[:, None]
+    y = CENTRE + n[on] * (r[on] + (want - r[on]) * k[on])[:, None]
+    out[ids[on]] = x[on] + dome.tuck(y) - dome.tuck(x[on])
     lit[ids] = raster.vertex_normals(out, b.face.tris, b.weld)[ids]
     q = out[ids]
     good = (lit[ids] * n).sum(1) > 0.3
@@ -323,6 +305,7 @@ def clean(img, P, inside, dome, spread):
     dirt = raster.blur(maximum_filter((odd * high * marks.reshape(u.shape)).astype(np.float32), max(int(size / 90), 1)), size / 180)
     nape = conform_step(*np.radians([100, 118]), az)
     ears = wear._ear_zone(flat, L).reshape(u.shape)
+    cloth = 1.0 if dome.cloth is None else conform_step(0.7, 1.1, cKDTree(dome.cloth).query(flat)[0]).reshape(u.shape)
     if not dome.earless:  # the ear itself stays, not the scalp just above and behind it
         out = np.linalg.norm(P - CENTRE, axis=-1) - dome.bald(n)
         ears = ears * np.maximum(conform_step(0.3, 0.7, out), conform_step(2.0, 1.0, P[..., 1] - L[[234, 454], 1].mean()) * conform_step(-0.8, -1.6, P[..., 2] - L[[234, 454], 2].mean()))
@@ -332,13 +315,14 @@ def clean(img, P, inside, dome, spread):
     k = np.maximum(np.maximum(band, nape), np.clip(1.4 * dirt, 0, 1) * (1 - wear.sockets(P, L) * (1 - past))) * (1 - ears) * inside
     soft = raster.blur(inside.astype(np.float32), size / 250)  # islands of the texture must not fade out at their own edges
     k = np.clip(raster.blur(k.astype(np.float32), size / 250) / np.maximum(soft, 0.1), 0, 1)[..., None]
+    k = k * np.expand_dims(cloth, -1)
     fine = img / np.maximum(raster.blur(img, size / 300), 0.02) - 1
     rough = float(np.std((fine @ LUM)[(k[..., 0] < 0.02) & inside & (stray < 0.1)][::7])) if (k[..., 0] < 0.02).any() else 0.02
     want = want * (1 + grain(size, 12, min(rough, 0.035), 0.012)[..., None])
     return np.clip(img + (want - img) * k, 0, 1).astype(np.float32)
 
 
-ROWS, COLS, SKIRT = 29, 72, 6
+ROWS, COLS, SKIRT = 29, 72, 10
 _END = 1.5  # the lowest row's place in the texture
 
 
@@ -360,40 +344,37 @@ def cap(dome: Dome, skin: Skin, colour, shade, size=512, gloss=0.35, face=None, 
         return _unit((np.sin(full - a)[..., None] * _TOP + np.sin(a)[..., None] * low) / np.sin(full)[..., None])
 
     aft = dome.behind(az)
-    if dome.nape:  # carry on down the back of the neck, into the collar
-        more = np.linspace(1.08, _END, 60)[:, None] * np.ones(COLS + 1)
-        q = direction(more)
-        y = (CENTRE + q * dome.radius(q)[..., None])[..., 1]
-        y[q[..., 2] > (-0.12 if dome.side[0] > 90 else 0.1)] = -99  # never round under the chin
-        end = more[np.argmax(np.r_[y[:-1], np.full((1, COLS + 1), -99.0)] < dome.low, 0), 0]
-        k = np.linspace(0, 1, SKIRT + 1)[1:, None]
-        # Its straight edge carries on inside the skin, so no gap opens between the two.
-        reach = conform_step(*np.radians([94, 104]), np.abs(az)) if dome.side[0] > 90 else aft
-        u = np.concatenate([u, 1.08 + (end - 1.08) * reach * k])
+    if dome.nape:  # straight down the neck there is nothing to hit, so leave off before that
+        many = np.linspace(0.6, 1.08, 49)[:, None] * np.ones(COLS + 1)
+        n = direction(many)
+        high = (CENTRE + n * dome.radius(n)[..., None])[..., 1] > dome.neck.chin + 4
+        last = np.where(high.all(0), 1.08, many[high.argmin(0), 0])
+        last = minimum_filter1d(last[:-1], 5, mode="wrap")
+        last = gaussian_filter1d(last, 1.5, mode="wrap")
+        u = u * np.append(last, last[0]) / 1.08
     n = direction(u)
     lift = np.interp(u, [0, 0.9, 1.0, 1.08], [0, 0.02, 0.05, -0.22]) * (1 - aft) + np.interp(u, [0, 0.9, 1.0], [0, 0.02, 0.06]) * aft
-    side = conform_step(0.75, 0.3, aft) * (u > 1.081)  # where the skirt meets the sides of the neck
-    lift = lift - 0.22 * side
     smooth = dome.tuck(CENTRE + n * dome.radius(n)[..., None])
-    if dome.join is not None:
-        lift = lift - 0.45 * conform_step(dome.join + 1.0, dome.join - 0.5, smooth[..., 1]) * (u > 1.05) * conform_step(*np.radians([110, 125]), np.abs(np.broadcast_to(az, u.shape)))
-    P_ = smooth + n * lift[..., None]
-    if dome.nape and face is not None:  # the skirt's sides slip under the skin, or they stand off a slim neck
-        q = P_[u[:, 0] > 1.05]
-        tree, flat, k = cKDTree(face[0]), face[-1], None
-        for _ in range(4):  # the nearest bit of skin changes as it moves
-            near, i = tree.query(q, k=6)
-            g = np.exp(-((near / np.maximum(near[..., 2:3], 0.1)) ** 2))[..., None]
-            m = _unit((flat[i] * g).sum(-2))
-            s = (((q[..., None, :] - face[0][i]) * flat[i]).sum(-1) * g[..., 0]).sum(-1) / g[..., 0].sum(-1)
-            if k is None:
-                k = conform_step(1.0, 0.75, aft) * conform_step(3.0, 2.0, near[..., 0])
-            q = q - m * (np.maximum(s + 0.15 + 0.3 * conform_step(0.5, 0, aft), 0) * k)[..., None]
-        P_[u[:, 0] > 1.05] = q
-    uv = np.stack(np.broadcast_arrays(az[None] / (2 * np.pi) + 0.5, u / _END * 0.98 + 0.01), -1)
+    P_, v, bare = smooth + n * lift[..., None], u, 0 * u  # bare: 1 where no hair is drawn
+    if dome.nape:  # carry on down the back of the neck, into the collar
+        reach = 1.0 * (np.abs(az) > np.radians(dome.side[0] - 13))  # its straight edge carries on inside the skin, so no gap opens
+        up, way, far = dome.neck.find(smooth[-1])
+        k = np.linspace(0, 1, SKIRT + 1)[1:, None]
+        down = up + np.minimum(dome.low - dome.neck.chin - up, -0.5) * reach * k
+        way = np.broadcast_to(way, down.shape)
+        off = (far - dome.neck.radius(up, way[0])) * np.exp(-(((up - down) / 1.5) ** 2))
+        more = dome.neck.at(down, way, off)
+        out = np.stack([np.sin(way), 0 * way, np.cos(way)], -1)
+        under = 0.06 - 0.31 * conform_step(0.6, 0.0, aft) - 0.4 * conform_step(*np.radians([dome.side[0] + 3, dome.side[0] - 6]), np.abs(az))
+        hide = lift[-1] + (under - lift[-1]) * np.minimum(3 * k, 1)
+        P_, smooth, n = np.concatenate([P_, more + out * hide[..., None]]), np.concatenate([smooth, more]), np.concatenate([n, out])
+        v = np.concatenate([u, u[-1] + (_END - u[-1]) * k])  # all that is left of the texture goes on the neck
+        u = np.concatenate([u, 1.08 + 0.3 * reach * k])
+        bare = np.concatenate([bare, conform_step(0.0, 0.25, k) * np.ones(COLS + 1)])  # down a neck one strand would be drawn out into a stripe
+    uv = np.stack(np.broadcast_arrays(az[None] / (2 * np.pi) + 0.5, v / _END * 0.98 + 0.01), -1)
     pos, uv, tris = wear._sheet(P_, uv, n)
-    if dome.nape and dome.side[0] > 90:  # beside the ears their own neck is still there, so it needs no cover
-        idle = ((u > 1.081) & (reach < 0.15)).ravel()
+    if dome.nape:  # further forward their own neck is still there, so it needs no cover
+        idle = ((v > 1.081) & (reach < 0.5)).ravel()
         tris = tris[~idle[tris].any(1)]
 
     # Its colour at every texel comes from the same place as the skin around it.
@@ -413,6 +394,7 @@ def cap(dome: Dome, skin: Skin, colour, shade, size=512, gloss=0.35, face=None, 
         img = img + (np.asarray(colour, np.float32) * (0.95 + 0.1 * fine * calm[..., 0])[..., None] - img) * (cover * speck)[..., None]
     if painted is not None:
         c, a = painted(_fill(raster.interpolate(ids, bary, tris, smooth.reshape(-1, 3)), ids >= 0))
+        a = a * (1 - raster.interpolate(ids, bary, tris, bare.reshape(-1, 1))[..., 0] * (ids >= 0))
         img = img + (c - img) * a[..., None]
     alpha = np.full((size, size), gloss, np.float32)
     e = wear.finish(Extra("scalp", pos, None, uv, tris, np.dstack([np.clip(img, 0, 1), alpha]).astype(np.float32), "skin", np.zeros(len(pos))))
@@ -454,8 +436,8 @@ def _ears():
     return b.lms, dome, pos, b.mdl.verts["uv"].astype(float), t, rgb, skin_tone(rgb, P, inside, b.lms)
 
 
-def ears(dome: Dome, tone) -> Extra:
-    """Ears for a head that has none. tone: the skin colour beside them."""
+def ears(dome: Dome, tone, face) -> Extra:
+    """Ears for a head that has none. tone: the skin colour beside them. face: points on the head's skin, which stays beneath them."""
     L, src, p, uv, tris, rgb, skin = _ears()
     ids = np.unique(tris)
     q = p.copy()
@@ -466,6 +448,12 @@ def ears(dome: Dome, tone) -> Extra:
         n = _unit(q[i] - CENTRE)
         was = s * (CENTRE + _unit(p[i] - CENTRE) * src.radius(p[i] - CENTRE)[:, None]) @ R.T + t
         q[i] += np.median(CENTRE + n * dome.bald(n)[:, None] - was, 0) + [0.75 * side, 0, 0]
+        skin_ = face[(face[:, 0] * side > 3) & (np.abs(face[:, 2] - q[i, 2].mean()) < 4)]
+        out = i[(p[i, 0] * side) > np.median(p[i, 0] * side)]
+        if len(skin_):
+            far, k = cKDTree(skin_[:, 1:]).query(q[out, 1:])
+            if (far < 1).sum() > 3:
+                q[i, 0] += side * np.clip(np.percentile((skin_[k, 0] * side - q[out, 0] * side)[far < 1], 90) + 0.25, 0, 1.2)
     tex = np.clip(rgb * (np.asarray(tone, np.float32) / np.maximum(skin, 0.05)), 0, 1)
     return _piece("ears", q, uv, tris, np.dstack([tex, np.full(tex.shape[:2], 0.35)]).astype(np.float32), look="skin")
 
@@ -642,7 +630,12 @@ def _onto(x, src: Dome, dst: Dome, fit, sink=0.14):
     edge = np.where((u > 1)[:, None], wear._direction(a, dst.edge(a)), n)
     shift = r + dst.bald(edge) - (np.linalg.norm(s * (CENTRE + edge * src.bald(edge)[:, None]) @ R.T + t - CENTRE, axis=1))
     free = conform_step(0.9, 2.6, high) * conform_step(0.9, 1.15, u)
-    return CENTRE + n * (lay * (1 - free) + np.maximum(shift, lay) * free)[:, None], free
+    out = CENTRE + n * (lay * (1 - free) + np.maximum(shift, lay) * free)[:, None]
+    if dst.nape:  # down the neck it keeps its height from the ground, and goes straight out
+        up, way, _ = dst.neck.find(CENTRE + d)
+        level = dst.neck.at(up, way, np.maximum(high * np.hypot(n[:, 0], n[:, 2]), sink))
+        out += (level - out) * (conform_step(5, 3, up) * dst.behind(way) * conform_step(3, 1, high))[:, None]
+    return out, free
 
 
 def tinted(tex, colour, strength=1.0):

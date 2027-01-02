@@ -51,11 +51,12 @@ def test_neck_reaches_a_lower_collar(content, key):
     h = pipeline.make(None, [], ST(base=key), size=512)
     at = bodies.place(h, src, base.from_face(h.pos, src.origin), dst, dst)
     q = dst.mdl.verts["pos"]
-    reach = min(at.pos[np.unique(src.face.tris), 2].min(), at.neck[0][:, 2].min() if at.neck else 99)
+    necks = [f for f in at.fills[0] if f.name == "neck"]
+    reach = min(at.pos[np.unique(src.face.tris), 2].min(), necks[0].pos[:, 2].min() if necks else 99)
     assert reach < q[np.unique(dst.face.tris), 2].min() + 0.6
-    assert (at.neck is None) or key != "female_04"
+    assert not necks or key != "female_04"
     assert np.isfinite(bodies.neck_colour(h)).all()
-    assert at.neck is None or (at.neck[0][:, 2].max() < 68.5 and (np.linalg.norm(at.neck[0][:, :2], axis=1) < 5).all())
+    assert not necks or (necks[0].pos[:, 2].max() < 68.5 and (np.linalg.norm(necks[0].pos[:, :2], axis=1) < 5).all())
 
 
 def test_the_shared_stock_model_is_never_changed(content):
@@ -95,7 +96,7 @@ def test_long_hair_rests_on_the_shoulders(content):
     e, dst = next(e for e in h.extras if e.look == "hair"), bodies.stock("models/player/group01/male_07")
     q = bodies.in_face_space(dst, np.eye(4), dst.origin)
     pts = wear.solid(q, np.concatenate([dst.mdl.meshes[i].tris for i in bodies.body_meshes(dst)]))
-    p = bodies.drape(e, dst, q)
+    p, _ = bodies.drape(e, dst, q)
     back = p[(p[:, 2] < -9) & (p[:, 1] < -22) & (np.abs(p[:, 0]) < 5)]
     for x in back:
         near = pts[(np.abs(pts[:, 0] - x[0]) < 0.8) & (np.abs(pts[:, 1] - x[1]) < 0.8)]
@@ -208,13 +209,3 @@ def test_a_shaved_head_gets_no_modelled_hair(content, photos):
     assert [e.look for e in h.extras if e.name != "eyerims"] == ["skin"]
     ph, face = photos
     assert any(e.look == "hair" for e in pipeline.make(face, ph, ST(base="female_02", hair_style="photo"), size=512).extras)
-
-
-def test_skin_stays_under_a_collar():
-    a = np.linspace(-np.pi, np.pi, 40, endpoint=False)
-    ring = lambda r, z: np.stack([r * np.sin(a), -r * np.cos(a), np.full(40, z)], -1)
-    cloth = np.concatenate([ring(2.0, z) for z in np.arange(-2, 2.1, 0.4)])
-    r = lambda p: np.hypot(p[:, 0], p[:, 1])
-    assert r(bodies._inside(ring(2.5, 0), cloth, np.zeros(2))).max() < 2
-    assert r(bodies._inside(ring(4.5, 0), cloth, np.zeros(2))).min() > 4.4  # a jaw, not a neck
-    assert r(bodies._inside(ring(4.5, 0), cloth, np.zeros(2), 1.0, 9)).max() < 2  # generated necks always go under

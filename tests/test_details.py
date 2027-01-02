@@ -146,7 +146,7 @@ def daylight(h, body, outfit, size=360):
 
     s = bodies.scene(h, body, outfit)
     meshes = [(s.pos, h.base.mdl.meshes[i].tris) for i, k in enumerate(h.base.kinds) if k in ("face", "mouth", "eye")]
-    meshes += [(p[0], p[3]) for p in s.body] + [(q, e.tris) for q, e in zip(s.extras, h.extras) if e.look == "skin"]
+    meshes += [(p[0], p[3]) for p in s.body] + [(q, e.tris) for (q, _), e in zip(s.extras, h.extras) if e.look == "skin"]
     start = np.cumsum([0] + [len(p) for p, _ in meshes])
     x = np.concatenate([p for p, _ in meshes]).astype(float)
     t = np.concatenate([t + n for (_, t), n in zip(meshes, start)]).astype(int)

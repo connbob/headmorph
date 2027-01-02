@@ -422,8 +422,8 @@ def drawn(h: pipeline.Head, at: bodies.Scene):
                 tint = tex[..., 3:]
                 tex = tex[..., :3] * (1 - tint + tint * np.array([0.35, 0.5, 0.58]))
         yield "body", pos, normal, u, tris, tex, None, False, ""
-    for e, pos in zip(h.extras, at.extras):
-        yield ({"lens": "lens", "skin": "scalp"}.get(e.look, "wear"), pos, e.normal, e.uv, e.tris, e.texture,
+    for e, (pos, normal) in zip(h.extras, at.extras):
+        yield ({"lens": "lens", "skin": "scalp"}.get(e.look, "wear"), pos, normal, e.uv, e.tris, e.texture,
                "blend" if e.look == "lens" else "cut" if e.look == "hair" else None, False, e.name)
 
 

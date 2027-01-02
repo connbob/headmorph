@@ -197,21 +197,19 @@ def make(face: fit.Face | None, photos: list[texture.Photo], st: Settings, size=
         lids = warp.lids
         if bare or loose:
             ids = np.unique(b.face.tris)
-            hidden = bare and (st.base in scalp.NO_EARS or st.base == "alyx")
-            dome = scalp.Dome(warp.target, pos[ids], warp, warp.source, bare and st.base in scalp.NO_EARS, scalp.slimness(b) if hidden else 1.0, bodies.own_nape(b))
+            neck = bodies.neck(b, warp, pos) if bare else None
+            dome = scalp.Dome(warp.target, pos[ids], warp, warp.source, bare and st.base in scalp.NO_EARS, neck)
             if loose:
                 top = np.unique(np.concatenate([me.tris.ravel() for me, k in zip(b.mdl.meshes, b.kinds) if k in ("face", "hair") and len(me.tris)]))
                 got = accessories.fit_all(loose, st.adjust, warp.target, dome, [], wear.solid(pos, b.face.tris), None if bare else wear.Skull(pos[top]))
                 warp.hats = [e for kind, es in got if kind == "hat" for e in es]
                 warp.worn = [e for kind, es in got if kind != "hat" for e in es]
                 warp.masks = [e for kind, es in got if kind == "mask" for e in es if e.look == "cloth"]
-            if bare:  # long hair leaves lumps at the back of the neck, which needs covering as well
-                n0 = wear._unit(b.pos[ids] - conform.CENTRE)
-                deep = np.linalg.norm(b.pos[ids] - conform.CENTRE, axis=1) - np.linalg.norm(wear.bare(b, b.lms)[ids] - conform.CENTRE, axis=1)
-                low = (n0[:, 2] < -0.35) & (n0[:, 1] < -0.45) & (b.pos[ids, 1] > b.lms[152, 1] - 3)
-                dome.nape = dome.earless or bool((deep[low] > 0.9).sum() > 12)
-                if st.base == "alyx":  # her head stops behind the jaw, where her hair would hide it
-                    dome.side = (84, 104)
+            worn = bodies.clothed(b)
+            if bare and (st.base == "alyx" or worn.any()):  # the head stops behind the jaw, where hair or a collar would hide it
+                dome.side = (80, 100)
+            if worn.any():
+                dome.cloth = wear.solid(pos, b.face.tris[worn[b.face.tris].all(1)])
             warp.dome = dome
             pos = morph.cover(b, warp, pos)
             if bare:
@@ -257,7 +255,7 @@ def make(face: fit.Face | None, photos: list[texture.Photo], st: Settings, size=
     credits += [("accessory", i.title) for i in worn if i.title]
     head = Head(st, b, warp, pos, normal, jac, tex, cmap, iris, extras, frozenset(hidden), hair, relief, credits, matched)
     if warp.dome is not None and warp.dome.earless:
-        head.extras.append(scalp.ears(warp.dome, bodies.tone(head)))
+        head.extras.append(scalp.ears(warp.dome, bodies.tone(head), pos[np.unique(b.face.tris)]))
     rims = stage("eye rims", [b, pos, tex], lambda: eyes.rims(b, warp, pos, tex))
     head.extras += [rims] if rims is not None else []
     if st.base == "alyx" or (st.base in ("eli", "breen") and st.body != "auto"):  # jaws that are open at the back
