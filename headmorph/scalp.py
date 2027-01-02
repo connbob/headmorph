@@ -530,24 +530,193 @@ def _lifted(b, size=1024):
     return np.asarray(im, np.float32) / 255, raster.interpolate(ids, bary, b.face.tris, b.pos), ids >= 0
 
 
+def _grows(P, L):
+    """(where scalp hair and sideburns can be, the ears), 0..1."""
+    # Hair reaches right down to the top of the ear, which is skin-coloured and so tells itself apart.
+    ears = wear._ear_zone(P.reshape(-1, 3), L).reshape(P.shape[:2]) * conform_step(1.9, 0.9, P[..., 1] - L[[234, 454], 1].mean())
+    where = wear.coverage(P + [0, 1.6, 0], L, 0.12)  # locks reach a little below the usual hairline
+    burn = wear.beard_zone(P, L)[1]
+    behind = conform_step(-4.0, -6.5, P[..., 2] - L[[234, 454], 2].mean() + 0.0) * conform_step(L[152, 1] - 8, L[152, 1] - 6, P[..., 1])
+    return np.clip(np.maximum(np.maximum(where, burn), behind), 0, 1), ears
+
+
+def hair_colour(d):
+    """0..1: could this be hair, going by colour alone? d: how it differs from skin, as powers of e."""
+    lum = d @ LUM
+    chroma = np.linalg.norm(d - lum[..., None], axis=-1)
+    other = np.maximum(conform_step(-0.42, -0.85, lum), conform_step(0.16, 0.34, chroma) * conform_step(-1.2, -0.1, lum + 0.9))
+    return np.maximum(other, conform_step(0.25, 0.45, lum) * conform_step(0.10, 0.2, chroma))  # white hair
+
+
 def hairness(rgb, P, inside, L, skin):
     """0..1 for each texel: scalp hair and sideburns, told from skin by colour. Never brows, ears or beard."""
     size = len(rgb)
     log = lambda a: np.log(np.maximum(a, 0.03))
-    d = log(rgb) - log(np.asarray(skin, np.float32))
-    lum = d @ LUM
-    chroma = np.linalg.norm(d - lum[..., None], axis=-1)
-    other = np.maximum(conform_step(-0.42, -0.85, lum), conform_step(0.16, 0.34, chroma) * conform_step(-1.2, -0.1, lum + 0.9))
-    other = np.maximum(other, conform_step(0.25, 0.45, lum) * conform_step(0.10, 0.2, chroma))  # white hair
-    flat = P.reshape(-1, 3)
-    # Hair reaches right down to the top of the ear, which is skin-coloured and so tells itself apart.
-    ears = wear._ear_zone(flat, L).reshape(P.shape[:2]) * conform_step(1.9, 0.9, P[..., 1] - L[[234, 454], 1].mean())
-    where = wear.coverage(P + [0, 1.6, 0], L, 0.12)  # locks reach a little below the usual hairline
-    burn = wear.beard_zone(P, L)[1]
-    behind = conform_step(-4.0, -6.5, P[..., 2] - L[[234, 454], 2].mean() + 0.0) * conform_step(L[152, 1] - 8, L[152, 1] - 6, P[..., 1])
-    region = np.clip(np.maximum(np.maximum(where, burn), behind), 0, 1)
-    m = other * region * (1 - ears) * (1 - wear.sockets(P, L)) * inside
+    region, ears = _grows(P, L)
+    m = hair_colour(log(rgb) - log(np.asarray(skin, np.float32))) * region * (1 - ears) * (1 - wear.sockets(P, L)) * inside
     return np.clip(raster.blur(m, size / 700), 0, 1)
+
+
+SHAVED = ("male_04", "monk")  # what shows on their scalps is a shadow, not hair
+
+
+@dataclass
+class Strands:
+    """What is hair in a head's own texture, for giving it another colour."""
+
+    much: np.ndarray  # 0..1: how much of each texel is hair rather than the skin between or beside it
+    near: np.ndarray  # the colour of the hair around there, with no skin mixed in
+    level: tuple  # how light it is on average, and how much its strands differ from those around them
+    within: np.ndarray  # 0 at the hairline to 1 a little way in
+    gone: np.ndarray  # 0..1: hair painted on the backs of the ears, which skin should cover
+
+
+def unmix(rgb, P, inside, L, key="", female=False, flap=None):
+    """Tell hair from the skin showing through it and beside it. Returns Strands, or None without hair.
+
+    flap: 0..1, the ears themselves. The game stretches the hair beside them over their backs.
+    """
+    import cv2
+    from scipy.ndimage import distance_transform_edt, label
+
+    from .texture import _fill
+
+    size, on = len(rgb), inside.astype(np.float32)
+    even = lambda x, s: raster.blur((x * on).astype(np.float32), s) / np.maximum(raster.blur(on, s), 0.1)
+    region, ears = _grows(P, L)
+    may = (1 - wear.sockets(P, L)) * inside * (1 - _not_hair(rgb, P, L, even, key))
+    skin = skin_tone(rgb, P, inside, L)
+    d = np.log(np.maximum(rgb, 0.03)) - np.log(skin)
+    lum = d @ LUM
+    odd = np.linalg.norm(d - lum[..., None], axis=-1)
+    colourful = lambda c: 1 - c.min(-1) / np.maximum(c.max(-1), 0.02)
+    grey = conform_step(0.86, 0.66, even(colourful(rgb), size / 500) / max(colourful(skin), 0.02)) * conform_step(-0.7, -0.4, lum)  # as light as skin, but paler
+    fine = lum - even(lum, size / 250)
+    grey = grey * conform_step(0.045, 0.075, np.sqrt(np.maximum(even(fine**2, size / 150), 0)))  # a bald patch shines just as pale, but smoothly
+    grey = grey * float(conform_step(0.28, 0.34, colourful(skin)))  # on skin as pale as G-Man's that says nothing
+    m = np.maximum(hair_colour(d), grey) * region * (1 - ears) * may
+    # Creases in the forehead and shadows on the ears are dark too, but lie apart from the hair.
+    part, n = label(raster.blur((m > 0.5).astype(np.float32), size / 700) > 0.3)
+    area = np.bincount(part.ravel(), minlength=n + 1)
+    big = (area >= 0.004 * inside.sum())[part] & (part > 0)
+    core = (raster.blur((big & (m > 0.5)).astype(np.float32), size / 600) > 0.85) & inside
+    far = distance_transform_edt(~core) * 40 / size  # cm, roughly
+    clean = inside & (far > 0.5) & (m < 0.05) & (ears < 0.1) & (np.abs(lum) < 0.35) & (odd < 0.25)
+    if core.sum() < 0.01 * inside.sum() or clean.sum() < 200:
+        return None
+    deep = distance_transform_edt(core) * 40 / size > 0.4  # the colour well inside, as hair thins out towards its edge
+    deep = deep | (core & (distance_transform_edt(~deep) * 40 / size > 1.2)) if deep.any() else core
+    hair, bare = (raster.blur(_fill(rgb, at), size / 120) for at in (deep, clean))
+    way = hair - bare
+    apart = np.linalg.norm(way, axis=-1)
+    a = ((rgb - bare) * way).sum(-1) / np.maximum(apart, 0.02) ** 2
+    a = np.clip((a - 0.15) / 0.65, 0, 1)
+    sure = conform_step(0.08, 0.2, apart)  # fair hair on fair skin is told apart by more than brightness
+    a = np.maximum(a * sure + m * (1 - sure), grey)
+    a = np.maximum(a, big * m * conform_step(-0.55, -0.95, lum))  # darker strands than those around them
+    a = np.maximum(a, conform_step(0.6, 0.85, even(a, size / 90)))  # a pale strand among hair is hair
+    gaps, n = label((a < 0.5) & inside)
+    small = np.bincount(gaps.ravel(), minlength=n + 1) < 0.002 * inside.sum()
+    small[0] = False
+    a = np.where(small[gaps], np.maximum(a, 0.9), a)
+    # Round the ears only a whole mass of hair that joins on to the rest. Long hair hangs further down as well.
+    disc = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
+    mass = cv2.morphologyEx(((a > 0.6) & (may > 0.5)).astype("u1"), cv2.MORPH_OPEN, disc(size // 110))
+    joined, _ = label(mass)
+    mass = np.isin(joined, np.unique(joined[core & (joined > 0)])) & (joined > 0)
+    mass = raster.blur(cv2.dilate(mass.astype("u1"), disc(size // 300)).astype(np.float32), size / 400)
+    nape = conform_step(-0.5, -1.5, P[..., 2] - L[[234, 454], 2].mean()) * conform_step(L[152, 1] - 2, L[152, 1], P[..., 1])
+    a = a * np.maximum(region * (1 - ears) * conform_step(0.9, 0.4, far), mass * (1 if female else np.maximum(np.maximum(region, ears), nape))) * may
+    a = a * _both_sides(a, P, inside, even)
+    gone = np.zeros_like(a) if flap is None else a * flap
+    a = a - gone
+    within = conform_step(0.1, 0.8, distance_transform_edt(a > 0.5) * 40 / size)
+    return Strands(a.astype(np.float32), hair.astype(np.float32), _level(_light(rgb), _light(hair), a > 0.9), within.astype(np.float32), gone.astype(np.float32))
+
+
+def _both_sides(a, P, inside, even):
+    """0 where only one side of a balding crown counts as having hair, for the few strands left there."""
+    few = np.s_[::6, ::6]
+    on, broad = inside[few], even(a, len(a) / 60)[few]
+    q = P[few][on]
+    crown = (q[:, 1] > 8) & (np.abs(q[:, 0]) < 4)
+    if not crown.any() or (broad[on][crown] < 0.3).mean() < 0.25:
+        return 1
+    other = broad[on][cKDTree(q).query(q * [-1, 1, 1])[1]]
+    k = np.ones_like(broad)
+    k[on] = np.maximum(conform_step(0.1, 0.4, other), conform_step(7.0, 6.0, q[:, 1]))  # partings and fringes aside
+    return _fit(k.astype(np.float32), len(a))
+
+
+def _not_hair(rgb, P, L, even, key):
+    """0..1: what the game's artists painted on among the hair: Alyx's headband, Barney's collar and the shade under Odessa's hat."""
+    size = len(rgb)
+    if key == "alyx":
+        return conform_step(0.085, 0.13, even(rgb @ LUM, size / 200)) * wear.coverage(P + [0, 2.0, 0], L, 0.1)
+    if key == "barney":
+        return np.broadcast_to(conform_step(0.582, 0.594, (np.arange(size) + 0.5) / size)[:, None], rgb.shape[:2])
+    if key == "odessa":
+        black = raster.blur(maximum_filter((rgb @ LUM < 0.1).astype(np.float32), size // 50), size / 200)
+        return np.maximum(np.clip(2 * black, 0, 1), conform_step(-2.0, -1.0, P[..., 2] - L[[234, 454], 2].mean()))
+    return np.zeros(rgb.shape[:2], np.float32)
+
+
+@lru_cache(maxsize=32)
+def _strands(key, tag):
+    from . import base
+
+    b = base.load(key)
+    if key in SHAVED:
+        return None
+    rgb, P, inside = _lifted(b, 768)
+    flap = None
+    if key not in NO_EARS:
+        n = _unit(P - CENTRE)
+        out = np.linalg.norm(P - CENTRE, axis=-1) - Dome(b.lms, b.pos[np.unique(b.face.tris)]).bald(n)
+        flap = conform_step(0.5, 0.9, out) * (wear._ear_zone(P.reshape(-1, 3), b.lms).reshape(inside.shape) > 0.05)
+    return unmix(rgb, P, inside, b.lms, key, base.is_female(key), flap)
+
+
+def _fit(a, size):
+    import cv2
+
+    return a if len(a) == size else cv2.resize(a, (size, size), interpolation=cv2.INTER_AREA if size < len(a) else cv2.INTER_LINEAR)
+
+
+def recolour(b, img, inside, own, colour):
+    """A finished face with the base head's own hair in another colour. own: the head's texture as it came, at the same size."""
+    from .texture import _fill
+
+    s, size = _strands(b.key, b.tag), len(img)
+    if s is None:
+        return img
+    a, near = _fit(s.much, size), _fit(s.near, size)
+    gone = _fit(s.gone, size)
+    bare = inside & (a < 0.01) & (gone < 0.01)
+    if bare.sum() < 200:
+        bare = inside
+    cut = size // 8  # no hair is mixed with skin from further off than this
+    skin = raster.blur(_fill(img, bare), cut / 16)
+    k = np.maximum(conform_step(0.0, 0.35, a), conform_step(0.0, 0.5, gone))[..., None]
+    under = img + (skin - img) * k  # without the shade of the old hair
+    return np.clip(under + (_shaded(own, near, a, _fit(s.within, size), s.level, colour) - under) * a[..., None], 0, 1).astype(np.float32)
+
+
+def _shaded(rgb, near, a, within, level, colour):
+    """Hair in a new colour, as light and dark as its strands are. What is half skin takes the shade of the hair beside it."""
+    lum, around = _light(raster.blur(rgb, len(rgb) / 1300)), _light(near)
+    broad = around - level[0]
+    off = (lum - around) * conform_step(0.5, 0.95, a)
+    edge = np.where(broad > 0, around - broad * (1 - within), around)  # what is light at the hairline is skin, not a strand
+    return _tone(edge + np.where(off > 0, off * within, off), edge, level, colour)
+
+
+def _light(rgb):
+    return np.log(rgb @ LUM + 0.045)  # the specks in hair that is all but black aren't strands
+
+
+def _level(lum, around, on):
+    return (float(np.median(around[on])), float((lum - around)[on].std())) if on.sum() > 50 else (-1.6, 0.3)
 
 
 def skin_tone(rgb, P, inside, L):
@@ -572,6 +741,9 @@ def donor_of(b, title="", size=1024) -> Donor:
     rgb, P, inside = _lifted(b, size)
     skin = skin_tone(rgb, P, inside, L)
     m = hairness(rgb, P, inside, L, skin)
+    if (s := _strands(b.key, b.tag)) is not None:  # its edge is half skin, which would show as a bright rim in another colour
+        near = _fit(s.near, size)
+        rgb = near + (rgb - near) * conform_step(0.5, 0.95, _fit(s.much, size))[..., None] * (m > 0.02)[..., None] + (rgb - near) * (m <= 0.02)[..., None]
     dome = Dome(L, b.pos[np.unique(b.face.tris)])
     # Bright strands can pass for skin. On a full head of hair, everything well inside the hairline is hair.
     top = conform_step(0.88, 0.76, dome.place(_unit(P - CENTRE))[1]) * inside
@@ -656,10 +828,26 @@ def tinted(tex, colour, strength=1.0):
 
 def dye(rgb, on, colour):
     """Hair in a new colour. `on`: which texels are hair, to judge how light and dark its strands are."""
-    lum = np.log(np.maximum(rgb @ LUM, 0.015))
-    mean, spread = (float(lum[on].mean()), float(lum[on].std())) if on.sum() > 50 else (-1.6, 0.4)
-    k = np.exp(np.clip((lum - mean) / max(spread, 0.12), -2.2, 2.2) * min(spread, 0.3)) * 0.92
-    return np.clip(np.asarray(colour, np.float32) * k[..., None], 0, 1).astype(np.float32)
+    lum, w = _light(rgb), on.astype(np.float32) + 1e-3
+    if lum.ndim == 1:  # loose points rather than a texture
+        around = np.full_like(lum, lum[on].mean() if on.any() else -1.6)
+    else:
+        around = raster.blur((lum * w).astype(np.float32), len(rgb) / 120) / np.maximum(raster.blur(w, len(rgb) / 120), 1e-3)
+    return _tone(lum, around, _level(lum, around, on), colour)
+
+
+def _tone(lum, around, level, colour):
+    """Every strand keeps its shade; broad light and dark patches mostly go, or they would show as blotches in a bright colour."""
+    mean, fine = level
+    v = 0.3 * (around - mean) + (lum - around) * min(0.24 / max(fine, 0.06), 1.5)
+    v = 0.48 * np.tanh(v / 0.48)
+    colour = np.maximum(np.asarray(colour, np.float32), 0.02)
+    light = colour.max() * 0.88 * np.exp(v)
+    shown = np.where(light > 0.7, 0.95 - 0.25 * np.exp(np.minimum(0.7 - light, 0) / 0.25), light)  # never flat, however bright the colour
+    sheen = (0.35 * (light - shown) + 0.05 * np.maximum(v, 0))[..., None]
+    warm = np.minimum(v, 0)[..., None] * np.array([0, 0.45, 0.6]) * max(float(colour[0] - colour[2]), 0)  # fair hair is golden in the shade, not green
+    dyed = colour / colour.max() * shown[..., None] * np.exp(warm)
+    return np.clip(dyed + sheen * (1 - dyed), 0, 1).astype(np.float32)
 
 
 def _piece(name, pos, uv, tris, tex, loose=None, look="hair"):

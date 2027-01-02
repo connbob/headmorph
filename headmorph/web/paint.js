@@ -155,7 +155,7 @@ export function painter(renderer, tell) {
     for (const k of PARTS) { const p = part[k]; if (p.mark) give(p.mark); if (p.shown) give(p.shown); p.mark = p.shown = null; p.map.value = p.layer.texture; }
     hovering = false;
   }
-  function remember(step) { past.push(step); while (past.length > KEEP) Object.values(past.shift()).forEach((x) => give(x.layer)); future.forEach((s) => Object.values(s).forEach((x) => give(x.layer))); future = []; }
+  function remember(step) { tell.made?.(); past.push(step); while (past.length > KEEP) Object.values(past.shift()).forEach((x) => give(x.layer)); future.forEach((s) => Object.values(s).forEach((x) => give(x.layer))); future = []; }
   function keep() {
     const near = self.size * (self.tool === "picture" ? Math.hypot(1, self.tall) : 1) + 1.5, M = mirrored(), spots = self.mirror ? [...stroke, ...stroke.map((p) => p.clone().applyMatrix4(M))] : stroke, step = {};
     for (const m of meshes()) {
