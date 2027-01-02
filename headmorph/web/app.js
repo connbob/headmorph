@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "/static/vendor/OrbitControls.js";
-const [{ painter }, { wholeBody }, { flatView }, { sculptor }] = await Promise.all(["paint", "body", "flat", "sculpt"].map((n) => import(`/static/${n}.js${new URL(import.meta.url).search}`)));  // never ones kept from an older copy
+const [{ painter }, { wholeBody }, { flatView }, { sculptor }, { facemap }] = await Promise.all(["paint", "body", "flat", "sculpt", "facemap"].map((n) => import(`/static/${n}.js${new URL(import.meta.url).search}`)));  // never ones kept from an older copy
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -50,7 +50,7 @@ const middle = () => { const p = new THREE.Vector3(0, -2.5, -4); return shown.pl
 let centred = middle();
 const whole = wholeBody({ button: $("whole"), orbit, camera, view, parts: () => head.children,
   sides: () => ["--l", "--r"].map((n) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(n)) || 0),
-  before: () => lay.on && (setLay(false), true), changed: () => { lookAhead(); paintShown(); if (whole.on) refresh(0); } });
+  before: () => lay.on && (setLay(false), true), changed: () => { if (whole.on) mask.set(false); lookAhead(); paintShown(); if (whole.on) refresh(0); } });
 function lookAhead() {  // straight on, dropping any movement that was still dying down
   orbit.enableDamping = false; orbit.update();
   centred = middle(); const [at, far] = whole.frame(centred, 90); orbit.target.copy(at); camera.position.copy(at).add(new THREE.Vector3(0, 1.5, far)); camera.zoom = 1; camera.updateProjectionMatrix();
@@ -137,7 +137,7 @@ function explain() {
 
 // ---- painting on the head
 const brush = painter(renderer, {
-  view, eye, parts: () => head.children, place: () => (shown.place ? new THREE.Matrix4().set(...shown.place) : null), said: (t) => hint(t), changed: () => { buttons(); paintShown(); },
+  view, eye, parts: () => head.children.filter((m) => m.visible), place: () => (shown.place ? new THREE.Matrix4().set(...shown.place) : null), said: (t) => hint(t), changed: () => { buttons(); paintShown(); },
   save: async (part, body, base) => (await getJson(`sessions/${session}/paint/${part}?head=${base}`, { method: "PUT", body })).version,
   load: (part, base, v) => api(`sessions/${session}/paint/${part}.png?head=${base}&v=${v}`).then((r) => r.blob()).catch(() => null),
 });
@@ -244,7 +244,7 @@ async function showHead(data) {
     if (["face", "scalp", "body", "neck"].includes(p.kind)) brush.dress(mat, p.name);
     head.add(Object.assign(new THREE.Mesh(g, mat), { name: p.kind, userData: { part: p.name, twice: p.twice && new Uint8Array(bytes(p.twice)) }, renderOrder: p.kind === "lens" ? 2 : p.alpha === "blend" ? 1 : 0 }));
   }
-  showShine(); brush.sync(data.paint);
+  showShine(); mask.sync(); brush.sync(data.paint);
 }
 function showShine() { for (const m of head.children) if (!["eye", "lens"].includes(m.name)) m.material.specularIntensity = m.name === "wear" ? 0.3 : settings.shine; }
 
@@ -883,12 +883,18 @@ function save(blob, name) { const url = URL.createObjectURL(blob); el("a", { hre
 const nameOf = (r) => /filename="([^"]+)"/.exec(r.headers.get("content-disposition"))[1];
 function snapshot() {  // the head as it is now, square, for the workshop
   const size = new THREE.Vector2(), ratio = renderer.getPixelRatio(), c = camera.clone(), out = el("canvas", { width: 512, height: 512 }), g = out.getContext("2d"), sky = g.createLinearGradient(0, 0, 0, 512);
+  for (const m of head.children) m.visible = true;
   renderer.getSize(size); c.clearViewOffset(); c.aspect = 1; c.updateProjectionMatrix();
   renderer.setPixelRatio(1); renderer.setSize(1024, 1024, false); renderer.render(scene, c);
   sky.addColorStop(0, "#5f9fd6"); sky.addColorStop(1, "#dbe9ee"); g.fillStyle = sky; g.fillRect(0, 0, 512, 512); g.imageSmoothingQuality = "high"; g.drawImage(renderer.domElement, 0, 0, 512, 512);
-  renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y, false); renderer.render(scene, eye());
+  mask.sync(); renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y, false); renderer.render(scene, eye());
   return out.toDataURL("image/jpeg", 0.92);
 }
+// ---- the face on its own
+const mask = facemap({
+  parts: () => head.children.filter((m) => m.name !== "glow"), save, nameOf, changed: () => { if (mask.only && whole.on) whole.set(false); },
+  ask: async (target, size) => { await brush.flush(); return api(`sessions/${session}/export`, { json: { settings, title: $("name").value.trim() || "My Head", target, size } }); },
+});
 const INSTALLED = "Installed. Restart Garry's Mod, then look under Player Model, or NPCs > Headmorph. Files are in ";
 async function exportPack(target, title, size, msg) {
   const { id } = await getJson("packs", { json: { ids: pack, title, size, target } });
@@ -909,7 +915,7 @@ for (const b of document.querySelectorAll("[data-target]")) b.onclick = async ()
   all.forEach((x) => (x.disabled = true)); msg.style.color = ""; msg.textContent = "Exporting";
   try {
     await brush.flush();
-    const target = b.dataset.target, title = $("title").value.trim() || (pack ? "My Heads" : "My Head"), size = +$("size").value;
+    const target = b.dataset.target + (b.dataset.target === "blender" && $("blenderHead").checked ? "_head" : ""), title = $("title").value.trim() || (pack ? "My Heads" : "My Head"), size = +$("size").value;
     if (pack) await exportPack(target, title, size, msg);
     else {
       const r = await api(`sessions/${session}/export`, { json: { settings, title, target, size, ...(target === "kit" ? { picture: snapshot() } : {}) } });
