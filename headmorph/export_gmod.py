@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from . import base as base_mod
-from . import bodies, bodyskin, eyes, morph, raster
+from . import bodies, bodyskin, eyes, morph, paint, raster
 from .pipeline import Head, credit
 from .source import gma, mdl, vpk, vtf
 from .texture import ColourMap
@@ -321,6 +321,8 @@ def _materials(head: Head, mats, matdir, files):
         name = name.replace("\\", "/").lower()
         out, ours, grafted = f"materials/{matdir}/{name}", f"{matdir}/{name}", name.startswith("hm_")
         if role == "neck":
+            if name.startswith("hm_neck") and (layer := head.paint.get("neck")) is not None:
+                i = paint.on_clothes(i, layer, False, paint.NECK)
             files[f"{out}.vtf"] = vtf.write(_img(i), clamp=True)
             files[f"{out}.vmt"] = _vmt("VertexLitGeneric", basetexture=ours, halflambert=1)
             continue
@@ -342,6 +344,9 @@ def _materials(head: Head, mats, matdir, files):
             text = _patched_vmt(text, {"iris": f"{ours}_iris"})
         else:
             tex = skin_sheet(b, i, head) if role == "body" else head.tinted(i) if role == "hair" else None
+            if role == "body" and (layer := head.paint.get(paint.body_part(b, i))) is not None:
+                tex = b.textures[i] if tex is None else tex
+                tex = paint.on_clothes(tex, layer, bodies.dyed(b, i), paint.CLOTHES if head.settings.size >= 1024 else max(tex.shape[:2]))
             if tex is not None:
                 files[f"{out}.vtf"] = vtf.write(_img(tex))
                 text = _patched_vmt(text, {"basetexture": ours})
@@ -367,21 +372,46 @@ def _materials(head: Head, mats, matdir, files):
 ARMS = "models/weapons/c_arms_citizen"
 
 
-def hands(head: Head, slug, files) -> str | None:
-    """First-person arms in the subject's skin colour. Returns their model path."""
+def _arm_paint(head: Head, m, look) -> dict[str, np.ndarray]:
+    """Paint on the sleeves and hands, moved to the game's first-person arms `m`, which have textures of their own: {material: paint}."""
+    b, out = bodies.stock(look.clothes or look.frame), {}
+    at = bodies.pose(b.mdl, m, b.mdl.verts["pos"].astype(float))[0] * base_mod.UNIT
+    arm = b.mdl.bone_mask("UpperArm", "Forearm", "_Ulna", "_Wrist", "_Hand", "_Finger") > 0.5
+    for i in bodies.body_meshes(b):
+        if not (part := paint.body_part(b, i)) in head.paint:
+            continue
+        layer, t = head.paint.get(part), b.mdl.meshes[i].tris
+        for name, reach in (("c_arms_citizen_sleeves", 3.5), ("c_arms_citizen_hands", 1.6)):
+            me = next((x for x in m.meshes if m.materials[m.skins[0][x.material]] == name), None)
+            if me and (got := paint.across(layer, (at, b.mdl.verts["uv"], t[arm[t].all(1)]), (m.verts["pos"] * base_mod.UNIT, m.verts["uv"], me.tris), paint.SIZE, reach)) is not None:
+                out[name] = got
+    return out
+
+
+def hands(head: Head, slug, files, look=None) -> str | None:
+    """First-person arms in the subject's skin colour, with what is painted on theirs. Returns their model path. look: what the player wears."""
     c = vpk.find_content()
-    if head.cmap is None or not c.has(ARMS + ".mdl"):
+    if not c.has(ARMS + ".mdl"):
         return None
     m = mdl.load(c, ARMS)
+    painted = _arm_paint(head, m, look) if look else {}
+    if head.cmap is None and not painted:
+        return None
     name, matdir = f"headmorph/{slug}/hands", f"models/headmorph/{slug}"
-    p = f"materials/{ARMS}/c_arms_citizen_hands"
-    rgba = np.asarray(vtf.read(c.read(p + ".vtf")), np.float32) / 255
-    rgb = rgba[..., :3]
-    local = ColourMap(np.median(rgb[rgb.mean(-1) > 0.15], 0), head.cmap.dst)
-    skin = np.dstack([local(rgb), rgba[..., 3:]])
-    files[f"materials/{matdir}/c_arms_citizen_hands.vtf"] = vtf.write(_img(skin))
-    files[f"materials/{matdir}/c_arms_citizen_hands.vmt"] = _patched_vmt(
-        c.read(p + ".vmt").decode("latin1"), {"basetexture": f"{matdir}/c_arms_citizen_hands"}).encode("latin1")
+    for what in ("c_arms_citizen_hands", "c_arms_citizen_sleeves"):
+        recolour = head.cmap is not None and what == "c_arms_citizen_hands"
+        if not recolour and what not in painted:
+            continue
+        p = f"materials/{ARMS}/{what}"
+        tex, vmt = np.asarray(vtf.read(c.read(p + ".vtf")), np.float32) / 255, c.read(p + ".vmt").decode("latin1")
+        if recolour:
+            rgb = tex[..., :3]
+            local = ColourMap(np.median(rgb[rgb.mean(-1) > 0.15], 0), head.cmap.dst)
+            tex = np.dstack([local(rgb), tex[..., 3:]])
+        if what in painted:
+            tex = paint.on_clothes(tex, painted[what], "sleeves" in what, paint.SIZE)
+        files[f"materials/{matdir}/{what}.vtf"] = vtf.write(_img(tex))
+        files[f"materials/{matdir}/{what}.vmt"] = _patched_vmt(vmt, {"basetexture": f"{matdir}/{what}"}).encode("latin1")
     m.add_material_dir(matdir.replace("/", "\\") + "\\")
     m.rename(name + ".mdl")
     files[f"models/{name}.mdl"], files[f"models/{name}.vvd"] = m.finish()
@@ -412,6 +442,17 @@ def _npc(slug, name, model, kind):
             f"\tWeapons = {weapons}", "})"]
 
 
+def _as_painted(head: Head, npc: bodies.Look, player: bodies.Look) -> bodies.Look:
+    """Some NPCs wear another cut of the same outfit than the player, which has other places on the picture. If it is painted, they dress alike."""
+    (a, b) = (x.clothes or x.frame for x in (npc, player))
+    if a.rsplit("/", 1)[1] == b.rsplit("/", 1)[1] or "/group0" not in b:
+        return npc
+    worn = bodies.stock(b)
+    if not any(paint.body_part(worn, i) in head.paint for i in bodies.body_meshes(worn)):
+        return npc
+    return bodies.Look(npc.frame, x if base_mod.exists(x := b.replace("models/player/", "models/humans/")) else b, npc.own)
+
+
 def build(head: Head, title: str, outfit="group01", body="auto", more=(), npcs=("friendly",), slug=None) -> dict[str, bytes]:
     """more: other outfits the player model can change into. npcs: which of `NPCS` to list. slug: a name for its files, if not the title's."""
     if outfit not in OUTFITS or any(o not in OUTFITS for o in more):
@@ -420,11 +461,13 @@ def build(head: Head, title: str, outfit="group01", body="auto", more=(), npcs=(
         raise ValueError("unknown body")
     slug = slug or slugify(title)
     files: dict[str, bytes] = {}
-    models = {}
+    models, worn = {}, bodies.choose(head.base.key, body, outfit, "player")
     for kind in ("player", "npc") if npcs else ("player",):
         look = bodies.choose(head.base.key, body, outfit, kind)
         if look is None:
             continue
+        if kind == "npc" and worn:
+            look = _as_painted(head, look, worn)
         others = [x for o, x in bodies.choices(head.base.key, body, more) if o != outfit] if kind == "player" else []
         name = f"headmorph/{slug}/{kind}"
         matdir = f"models/headmorph/{slug}/{kind}"
@@ -453,7 +496,7 @@ def build(head: Head, title: str, outfit="group01", body="auto", more=(), npcs=(
     if head.credits:
         lua.append("-- " + credit(head))
     if "player" in models:
-        arms = hands(head, slug, files) or ARMS + ".mdl"
+        arms = hands(head, slug, files, worn) or ARMS + ".mdl"
         lua += [f'player_manager.AddValidModel("{safe}", "{models["player"]}")',
                 f'player_manager.AddValidHands("{safe}", "{arms}", 0, "0000000")',
                 f'list.Set("PlayerOptionsModel", "{safe}", "{models["player"]}")']

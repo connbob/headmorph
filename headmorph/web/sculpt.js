@@ -9,7 +9,7 @@ const SIDEWAYS = 50;  // degrees from straight ahead at which the side's own pla
 export function sculptor(tell) {
   const dots = tell.view.querySelector("#grips"), card = Object.assign(document.createElement("div"), { className: "card", hidden: true });
   tell.view.append(card);
-  let grips = [], mark = null, built = {}, fields = new Map(), asked = new Set(), bent = "", hot = null, held = null, side = false, lastEye = "", still = 0, glowing = null, glow = [];
+  let grips = [], mark = null, built = {}, fields = new Map(), asked = new Set(), bent = "", hot = null, held = null, side = false, lastEye = "", still = 0, small = false, glowing = null, glow = [];
   const self = { on: true };
   const parts = () => tell.head.children.filter((m) => m.name !== "glow");
   const onScreen = (p) => { const q = p.clone().project(tell.eye()); return [(q.x + 1) / 2 * tell.view.clientWidth, (1 - q.y) / 2 * tell.view.clientHeight]; };
@@ -154,6 +154,7 @@ export function sculptor(tell) {
     const check = still && t - still > 120;  // once the camera rests, look for places hidden behind a nose or an ear
     const walls = check && parts().filter((m) => SOLID.includes(m.name) && !(m.name === "hair")), ray = check && new THREE.Raycaster();
     const close = tell.view.clientHeight * eye.projectionMatrix.elements[5] / 2 / at.distanceTo(P ? new THREE.Vector3().setFromMatrixPosition(P) : new THREE.Vector3());  // pixels to a cm
+    small = close < 7;  // the whole body is in view, too far away to take hold of a nose
     for (const g of grips) {
       g.now = g.at.clone();
       if (g.mesh && bent && bent !== "[]") g.now.sub(g.rest).add(new THREE.Vector3().fromArray(g.mesh.geometry.attributes.position.array, g.i));
@@ -163,7 +164,7 @@ export function sculptor(tell) {
       g.live = list(g).filter(([, v]) => v.length() > 0.01 && Math.sqrt(Math.max(0, 1 - (v.dot(way) / v.length()) ** 2)) > 0.45);
       g.seen = g.live.length > 0 && !g.hidden && g.n.dot(way) > (profile && g.middle ? -1 : /ear/.test(g.name) ? -0.5 : /head|Ear|Jaw/.test(g.name) ? -0.25 : 0.08);
       const [x, y] = onScreen(g.now); g.x = x; g.y = y;
-      g.dot.style.transform = `translate(${x}px,${y}px)`; g.dot.className = `${g.seen && self.on && !(g.name === "Eye" && close < 40) ? "on" : ""} ${g === hot ? "hot" : ""}`;
+      g.dot.style.transform = `translate(${x}px,${y}px)`; g.dot.className = `${g.seen && self.on && !small && !(g.name === "Eye" && close < 40) ? "on" : ""} ${g === hot ? "hot" : ""}`;
     }
     if (check) still = 0;
     if (hot) explain();
@@ -210,10 +211,10 @@ export function sculptor(tell) {
     const names = list(g).map(([k]) => k);
     self.need(names); light(names);
   }
-  self.hover = (x, y) => { take(self.on ? pick(x, y, 12) : null); return !!hot; };
+  self.hover = (x, y) => { take(self.on && !small ? pick(x, y, 12) : null); return !!hot; };
   self.leave = () => { if (!held) take(null); };
   self.down = (x, y, touch) => {
-    if (!self.on) return false;
+    if (!self.on || small) return false;
     take(pick(x, y, touch ? 26 : 12));
     if (!hot) return false;
     const now = tell.values();

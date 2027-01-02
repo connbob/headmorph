@@ -45,6 +45,7 @@
       <button class="btn" id="cmp" data-icon="picture" aria-pressed="false" title="Show a photo in the corner">Show photo</button>
       <button class="btn" id="undo" data-icon="arrow_undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
       <button class="btn" id="redo" data-icon="arrow_redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
+      <button class="btn" id="whole" data-icon="user_suit" aria-pressed="false" title="Show the whole body in its outfit, or go back to the head">Whole body</button>
       <button class="btn" id="home" data-icon="camera" title="Look at the head from the front again">Reset view</button>
     </div>
     <div class="tools views" id="views" role="group" aria-label="Look from"></div>
@@ -89,7 +90,7 @@
       <div class="stack" id="shape"></div>
     </div>
     <div class="sheet" data-page="paint" role="tabpanel" hidden>
-      <details class="cat" open><summary>Paint on the head</summary><div class="stack" id="paintBox"></div></details>
+      <details class="cat" open><summary>Paint on the head and body</summary><div class="stack" id="paintBox"></div></details>
     </div>
     <div class="sheet" data-page="extras" role="tabpanel" hidden>
       <details class="cat" open><summary>Accessories</summary><div class="stack" id="wearBox"></div></details>
@@ -128,6 +129,7 @@
   <button class="btn" data-target="gmod">Download Garry's Mod addon folder (.zip)</button>
   <button class="btn" data-target="kit" title="Nothing is published. You get the addon, a picture, a description and the steps to follow.">Download Steam Workshop kit (.zip)</button>
   <button class="btn one" data-target="sbox">Download for s&amp;box (.zip)</button>
+  <p class="dim one">s&amp;box only gets the head, so paint on the neck, skin and clothes below it stays out.</p>
   <p id="credit" class="dim" hidden></p>
   <p id="exportMsg" role="status"></p>
   <form method="dialog"><button class="btn">Close</button></form>

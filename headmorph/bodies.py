@@ -5,6 +5,7 @@ relative to its own bones, and the neck is eased to the width and length the new
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
@@ -330,6 +331,16 @@ def sheet(b: Base, i, head):
     key = "clothes", i, head.settings.body_skin, tuple(np.round(tone(head), 3)), tuple(np.round(neck_colour(head).mean((0, 1)), 3))
     tex = pipeline.stage(key, [b], lambda: export_gmod.skin_sheet(b, i, head))
     return b.textures.get(i) if tex is None else tex
+
+
+@lru_cache(maxsize=128)
+def _dyed(path: str, i: int) -> bool:
+    return bool(re.search(r'^\s*"?\$blendtintbybasealpha"?\s+"?1', stock(path).vmt(i), re.I | re.M))
+
+
+def dyed(b: Base, i) -> bool:
+    """Does the game dye this mesh in the player's own colour, where its texture's alpha says so?"""
+    return _dyed(b.path, i)
 
 
 def _chest(head, dst: Base, collar: Base):
@@ -716,7 +727,7 @@ class Scene:
 
     pos: np.ndarray  # the head model's vertices
     normal: np.ndarray
-    body: list  # [(pos, normal, uv, tris, stock model, mesh number or a texture of its own)]
+    body: list  # [(pos, normal, uv, tris, stock model, mesh number)], or for a neck or lining (..., its name, a texture of its own)
     extras: list  # positions matching head.extras
 
 
@@ -743,10 +754,10 @@ def scene(head, body="auto", outfit="group01") -> Scene:
         q, n = head.pos, head.normal
     fixed = collar.mdl.bone_mask("Head1") > 0.9  # hair clips belonging to the old head
     parts = []
-    for p, m, uv, t, tex in filter(None, fill):
+    for name, (p, m, uv, t, tex) in ((k, f) for k, f in zip(("neck", "lining"), fill) if f):
         inv = np.linalg.inv(at.shift) if not look.own else np.eye(4)
         m = m @ inv[:3, :3].T
-        parts.append((to_face(p @ inv[:3, :3].T + inv[:3, 3], b.origin), np.stack([m[:, 0], m[:, 2], -m[:, 1]], 1), uv, t, collar, tex))
+        parts.append((to_face(p @ inv[:3, :3].T + inv[:3, 3], b.origin), np.stack([m[:, 0], m[:, 2], -m[:, 1]], 1), uv, t, name, tex))
     for i in body_meshes(collar):
         t = collar.mdl.meshes[i].tris
         if i in _clips(collar) and (not look.own or "hair" in head.hidden or "/group0" in collar.path):  # hats are worn as separate pieces

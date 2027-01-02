@@ -66,7 +66,7 @@ class Session:
         self.used = self.created = time.time()
         self.name = ""
         self.settings: dict | None = None  # as last sent by the page
-        self.paint: dict[str, np.ndarray] = {}  # see `paint.PARTS`
+        self.paint = paint.Layers()
         self.paint_base = self.laid = None  # the head the face was painted on; the paint as last carried to another
         self.paint_version = uuid.uuid4().hex[:8]
 
@@ -82,8 +82,12 @@ class Session:
                 s.photos[p["id"]] = p | {"photo": pipeline.load_photo(f.read_bytes())}
                 if (m := s.mask_file(p["id"])).exists():
                     s.photos[p["id"]]["photo"].mask = read_mask(m.read_bytes(), s.photos[p["id"]]["photo"])
-        for part in paint.PARTS:
-            if (f := s.paint_file(part)).exists() and (a := paint.read(f.read_bytes())) is not None:
+        for f in sorted(s.dir.glob("paint_*.png")):
+            if not paint.known(part := f.stem[6:]):
+                continue
+            if part.startswith("body_"):
+                s.paint[part] = f.read_bytes()
+            elif (a := paint.read(f.read_bytes(), paint.size_of(part))) is not None:
                 s.paint[part] = a
         s.paint_base = meta.get("paint_base")
         s.version = 1
@@ -112,17 +116,19 @@ class Session:
                 self.paint.pop(part, None)
                 self.paint_file(part).unlink(missing_ok=True)
             else:
-                self.paint[part] = layer
-                paths.write(self.paint_file(part), paint.write(layer))
+                if part not in self.paint and len(self.paint) >= paint.MOST:
+                    raise ValueError("This head has paint on too many outfits. Remove the paint from some first.")
+                self.paint.put(part, layer)
+                paths.write(self.paint_file(part), self.paint.files()[part] if part.startswith("body_") else paint.write(layer))
             if part == "face":
                 self.paint_base = on
             self.paint_version, self.laid = uuid.uuid4().hex[:8], None
             self.save()
 
-    def layers(self, key: str) -> dict[str, np.ndarray]:
+    def layers(self, key: str) -> paint.Layers:
         """The paint as it goes on base head `key`."""
         with self.lock:
-            out = dict(self.paint)
+            out = paint.Layers(self.paint)
             if "face" in out and self.paint_base != key:
                 if self.laid is None or self.laid[0] != key:
                     try:
@@ -131,7 +137,7 @@ class Session:
                         moved = None
                     self.laid = key, moved
                 out["face"] = self.laid[1]
-            return {k: v for k, v in out.items() if v is not None}
+            return paint.Layers({k: v for k, v in out.items() if v is not None})
 
     def remember(self, body: "SettingsIn"):
         """Keep the latest settings with the head, so it can be reopened as it was."""
@@ -395,8 +401,9 @@ def _tags(st) -> dict:
     return out
 
 
-def drawn(h: pipeline.Head, at: bodies.Scene):
-    """Everything to draw: (kind, points, normals, uv, triangles, texture, None or how it is see-through, is it moved by expressions, name)."""
+def drawn(h: pipeline.Head, at: bodies.Scene, fine=False):
+    """Everything to draw: (kind, points, normals, uv, triangles, texture, None or how it is see-through, is it moved by expressions, name).
+    The name says which paint goes on it, if any. fine: clothes sharp enough to look at closely."""
     m = h.base.mdl
     flat = {i: eyes.flat_eye(h.base, i, e, h.iris, head=h) for i, e in eyes.eye_meshes(h.base)}
     uv = m.verts["uv"]
@@ -415,15 +422,15 @@ def drawn(h: pipeline.Head, at: bodies.Scene):
             yield kind, at.pos, at.normal, uv, me.tris, h.base.textures.get(i) if t is None else t, "blend" if h.base.see_through(i) else None, kind == "mouth", ""
     for pos, normal, u, tris, b, i in at.body:
         if isinstance(i, np.ndarray):
-            yield "neck", pos, normal, u, tris, i, None, False, ""
+            yield "neck", pos, normal, u, tris, i, None, False, "neck" if b == "neck" else ""
             continue
         tex = bodies.sheet(b, i, h)
         if tex is not None:
-            tex = tex[::2, ::2]
-            if tex.shape[2] > 3 and (re.search(r"blendtintbybasealpha.{0,4}1", b.vmt(i)) if b.content else "/player/" in b.path):  # player clothes are grey and tinted in game; show the default blue
+            tex = tex if fine else tex[::2, ::2]
+            if tex.shape[2] > 3 and bodies.dyed(b, i):  # player clothes are grey and tinted in game; show the default blue
                 tint = tex[..., 3:]
                 tex = tex[..., :3] * (1 - tint + tint * np.array([0.35, 0.5, 0.58]))
-        yield "body", pos, normal, u, tris, tex, None, False, ""
+        yield "body", pos, normal, u, tris, tex, None, False, paint.body_part(b, i)
     for e, pos in zip(h.extras, at.extras):
         yield ({"lens": "lens", "skin": "scalp"}.get(e.look, "wear"), pos, e.normal, e.uv, e.tris, e.texture,
                "blend" if e.look == "lens" else "cut" if e.look == "hair" else None, False, e.name)
@@ -433,7 +440,7 @@ def portrait(h: pipeline.Head, size=512, yaw=18) -> np.ndarray:
     """A picture of a finished head and shoulders."""
     at, parts, normals = bodies.scene(h, h.settings.body, h.settings.outfit), [], []
     for kind, pos, normal, u, tris, tex, alpha, _, name in drawn(h, at):
-        tex = paint.over(tex, h.paint.get(name)) if kind in ("face", "scalp") else np.full((2, 2, 3), 0.5, np.float32) if tex is None else tex
+        tex = np.full((2, 2, 3), 0.5, np.float32) if tex is None else paint.over(tex, h.paint.get(name)) if kind in ("face", "scalp", "body", "neck") else tex
         parts.append((pos, tris, u, tex if alpha else tex[..., :3]))
         normals.append(normal)
     f = np.unique(h.base.face.tris)
@@ -442,16 +449,17 @@ def portrait(h: pipeline.Head, size=512, yaw=18) -> np.ndarray:
     return np.asarray(Image.fromarray(big).resize((size, size), Image.LANCZOS))
 
 
-def preview(h: pipeline.Head) -> dict:
+def preview(h: pipeline.Head, fine=False) -> dict:
     shapes = pipeline.stage("expressions", [h.pos], lambda: export_sbox.morphs(h))
     combo = {n: sum(shapes[k] * w for k, w in parts.items()) for n, parts in EXPRESSIONS.items()}
     at = bodies.scene(h, h.settings.body, h.settings.outfit)
-    parts, layout = [], []
-    for kind, pos, normal, u, tris, tex, alpha, moves, name in drawn(h, at):
+    parts, layout, clothes = [], [], ((b, i) for *_, b, i in at.body if isinstance(b, base.Base))
+    for kind, pos, normal, u, tris, tex, alpha, moves, name in drawn(h, at, fine):
         used, inv = np.unique(tris, return_inverse=True)
         layout.append((next((i for i, x in enumerate((at.pos, *at.extras)) if x is pos), None), used))
         bump = h.relief if kind == "face" else None
-        parts.append(dict(kind=kind, name=name, pos=b64(pos[used]), normal=b64(normal[used]), uv=b64(u[used]), index=b64(inv.reshape(-1), "<u4"),
+        twice = paint.twice(*next(clothes), tris) if kind == "body" else None
+        parts.append(dict(kind=kind, name=name, twice=b64(twice, "u1") if twice is not None and twice.any() else None, pos=b64(pos[used]), normal=b64(normal[used]), uv=b64(u[used]), index=b64(inv.reshape(-1), "<u4"),
                           tex=None if tex is None else png(tex) if alpha else jpeg(tex), alpha=alpha, bump=png(bump[..., :3]) if bump is not None else None,
                           morphs={n: b64(d[used]) for n, d in combo.items() if np.abs(d[used]).max() > 1e-3} if moves else {}))
     # A head on another body is drawn where that body holds it, so its handles go along.
@@ -935,32 +943,32 @@ async def set_mask(sid: str, pid: str, request: Request):
 def get_paint(sid: str, part: str, head: str = "male_07"):
     """Paint as it goes on base head `head`."""
     s = get(sid)
-    if part not in paint.PARTS or head not in base.LABELS and not ADDON.fullmatch(head):
+    if not paint.known(part) or head not in base.LABELS and not ADDON.fullmatch(head):
         raise HTTPException(404)
     with work:
         try:
-            layer = s.layers(head).get(part)
+            layer = dict(s.layers(head)).get(part)
         except LookupError as e:
             raise HTTPException(404) from e
     if layer is None:
         raise HTTPException(404)
-    return Response(paint.write(layer), media_type="image/png")
+    return Response(layer if isinstance(layer, bytes) else paint.write(layer), media_type="image/png")
 
 
 @app.put("/api/sessions/{sid}/paint/{part}")
 async def set_paint(sid: str, part: str, request: Request, head: str):
     """Store what was painted on base head `head`. An empty request clears it."""
     s = get(sid)
-    if part not in paint.PARTS or head not in base.LABELS and not ADDON.fullmatch(head):
+    if not paint.known(part) or head not in base.LABELS and not ADDON.fullmatch(head):
         raise HTTPException(404)
     if int(request.headers.get("content-length") or 0) > 20 << 20:
         raise HTTPException(413, "That paint is too large.")
     data = await request.body()
     try:
-        layer = paint.read(data) if data else None
+        layer = await run_in_threadpool(paint.read, data, paint.size_of(part)) if data else None
+        await run_in_threadpool(s.set_paint, part, layer, head)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    await run_in_threadpool(s.set_paint, part, layer, head)
     return {"version": s.paint_version}
 
 
@@ -972,13 +980,14 @@ def suggest(sid: str):
 
 
 @app.post("/api/sessions/{sid}/preview")
-def make_preview(sid: str, body: SettingsIn):
+def make_preview(sid: str, body: SettingsIn, whole: bool = False):
+    """whole: the page is looking at the whole body."""
     s = get(sid)
     s.remember(body)
     try:
         with work:
             h = s.head(body.settings(512))
-            out = preview(h)
+            out = preview(h, whole)
             s.drawn = h.on_page
             return out | {"paint": {"version": s.paint_version, "base": h.base.key, "parts": list(h.paint)}}
     except LookupError as e:
@@ -1193,8 +1202,7 @@ def share(sid: str):
             mask = s.mask_file(p["id"])
             photos.append(dict(picture=b.getvalue(), mask=mask.read_bytes() if mask.exists() else None, shape=p["shape"], skin=p["skin"]))
         st = SettingsIn(**(s.settings or {}))
-        layers = {k: paint.write(v) for k, v in s.paint.items()}
-        data = sharing.wrap(s.name, st.model_dump(), photos, {"base": s.paint_base, "parts": layers}, _tags(st))
+        data = sharing.wrap(s.name, st.model_dump(), photos, {"base": s.paint_base, "parts": s.paint.files()}, _tags(st))
         return _file(data, f"{export_gmod.slugify(s.name)}.headmorph")
 
 
@@ -1247,7 +1255,7 @@ def _open_shared(data: bytes) -> dict:
         for part, png_ in got["paint"]["parts"].items():
             on = got["paint"]["base"]
             if part != "face" or on in base.LABELS:
-                if (layer := paint.read(png_)) is not None:
+                if (layer := paint.read(png_, paint.size_of(part))) is not None:
                     s.set_paint(part, layer, on)
         s.save()
     except BaseException:
