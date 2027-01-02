@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from . import base as base_mod
-from . import bodies, eyes, morph, raster
+from . import bodies, bodyskin, eyes, morph, raster
 from .pipeline import Head, credit
 from .source import gma, mdl, vpk, vtf
 from .texture import ColourMap
@@ -72,6 +72,10 @@ def hand_texture(b, mesh_i, cmap):
 
 def skin_sheet(b, mesh_i, head):
     """An outfit texture with its bare skin matched to the subject, or None if it shows none."""
+    if b.path.startswith("addon/"):  # its own head is left as it came unless the photos recoloured it
+        if not head.settings.body_skin or (b.path == head.base.path and head.cmap is None):
+            return None
+        return bodyskin.match(b, mesh_i, (bodies.tone(head) + bodies.neck_colour(head).mean((0, 1))) / 2)
     cmap = head.cmap
     if cmap is None and b.key != head.base.key and not base_mod.is_citizen(b.path.rsplit("/", 1)[1]):
         cmap = ColourMap(None, bodies.tone(head))  # a borrowed body with bare skin of its own

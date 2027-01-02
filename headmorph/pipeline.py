@@ -78,6 +78,7 @@ class Settings:
     skin: tuple | None = None  # skin colour to aim for
     body: str = "auto"
     outfit: str = "group01"
+    body_skin: bool = True  # bare skin on an addon's body takes the head's colour
     tidy: bool = True  # work around stray hair, glasses, shadows and shine
 
 

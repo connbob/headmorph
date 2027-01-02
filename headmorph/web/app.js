@@ -25,7 +25,7 @@ addEventListener("unhandledrejection", (e) => noteTrouble(e.reason?.stack || Str
 // ---- state
 let info, session, version = -1, hasPhotos = false, baseChosen = false, comparing = false;
 const defaults = { base: "male_07", strength: 1, sliders: {}, even_light: 0.6, detail: 1, grit: 0.35, shine: 0.25, stubble: null, hair: null, iris: null,
-  skin: null, outline: 1, tidy: true, depth: 0.5, hair_style: "keep", hair_volume: 1,
+  skin: null, outline: 1, tidy: true, body_skin: true, depth: 0.5, hair_style: "keep", hair_volume: 1,
   hair_from: "female_04", hair_up: 0, hair_forward: 0, hair_size: 1, smooth: 0.5, rosy: 0, extreme: false,
   beard: "photo", beard_colour: null, accessories: [], adjust: {}, body: "auto", outfit: "group01", more_outfits: [], npcs: ["friendly"] };
 let settings = structuredClone(defaults);
@@ -757,6 +757,9 @@ function buildControls() {
   });
   const outfit = choice($("bodyBox"), "Outfit", "outfit", info.outfits);
   syncers.push(() => (outfit.hidden = ownClothes()));
+  const alike = tick($("bodyBox"), "Match the body's skin to the head", () => settings.body_skin, (v) => (settings.body_skin = v));
+  alike.title = "Gives bare hands, arms and legs the head's skin colour. Turn it off if it colours something that isn't skin.";
+  syncers.push(() => (alike.hidden = !isAddon(settings.body)));
   exportChoices();
   $("bodyBox").append(shelf("body", (id) => (settings.body = settings.body === id ? "auto" : id), (id) => id === settings.body));
   $("baseBox").append(shelf("head", (id) => pickBase(id), (id) => id === settings.base));

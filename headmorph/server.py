@@ -307,6 +307,7 @@ class SettingsIn(BaseModel):
     outline: float = Field(1.0, ge=0, le=1)
     extreme: bool = False  # only for the page: let sliders go further
     tidy: bool = True
+    body_skin: bool = True
     depth: float = Field(0.5, ge=0, le=1)
     hair_style: Literal[tuple(wear.HAIR)] = "keep"
     hair_volume: float = Field(1.0, ge=0, le=2)

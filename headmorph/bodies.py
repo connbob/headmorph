@@ -327,7 +327,7 @@ def sheet(b: Base, i, head):
     """Texture of body mesh i with its skin matched to the head."""
     from . import export_gmod, pipeline
 
-    key = "clothes", i, tuple(np.round(tone(head), 3)), tuple(np.round(neck_colour(head).mean((0, 1)), 3))
+    key = "clothes", i, head.settings.body_skin, tuple(np.round(tone(head), 3)), tuple(np.round(neck_colour(head).mean((0, 1)), 3))
     tex = pipeline.stage(key, [b], lambda: export_gmod.skin_sheet(b, i, head))
     return b.textures.get(i) if tex is None else tex
 
