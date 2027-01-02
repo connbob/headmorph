@@ -152,6 +152,7 @@ input[type="checkbox"]:checked::before { content: ""; width: 9px; height: 9px; b
 .flat .title { margin: 0 -8px; padding-inline: 8px; background: var(--frame); cursor: move; touch-action: none; }
 .flat .pane { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #4b5054; touch-action: none; }
 .flat canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+body:has(> .flat:not([hidden])) .keys { left: max(var(--l), 460px); }
 textarea.field { resize: vertical; }
 .logo { width: 20px; height: 20px; display: block; }
 .bases button, .hairs button { padding: 0; border: 2px solid transparent; border-radius: 3px; overflow: hidden; background: #aeb3b7; cursor: pointer; position: relative; }

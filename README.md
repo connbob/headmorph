@@ -63,9 +63,13 @@ lined where it is too wide. On low necklines it runs into the body's own skin.
 
 ![The Paint tab beside a bald head with a scar, freckles, eye shadow and a star on the forehead](docs/paint.jpg)
 
+**Paint the whole body.** You can also show the clothing's flat texture layout and paint on that.
+
+![A jumper with two yellow stripes and a white star painted on it, and its texture layout in a window beside it](docs/body.jpg)
+
 | Shape | Accessories |
 |---|---|
-| ![Shape sliders beside a head with dots on its features](docs/shape.jpg) | ![The accessory pictures and sliders](docs/extras.jpg) |
+| ![Shape sliders beside a head, with a dot on its nose saying what dragging it does](docs/shape.jpg) | ![The accessory pictures and sliders](docs/extras.jpg) |
 
 ## Use it
 
