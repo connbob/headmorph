@@ -714,13 +714,11 @@ def _paint_hair(img, P, L, inside, size, style, beard, rgb, dome, spread, beard_
     fine /= fine.std()
     if style != "keep":
         img = scalp.clean(img, P, inside, dome, spread)
-        cover = wear.coverage(P, L, 0.09 if style == "none" else 0.05) * (1 - wear._ear_zone(P.reshape(-1, 3), L).reshape(P.shape[:2])) * inside
-        if style == "buzz":
-            speck = np.clip(0.72 + 0.16 * fine, 0, 1)
-            edge = np.clip(cover + 0.35 * cover * (1 - cover) * fine, 0, 1)
-            img = img + (rgb * (0.85 + 0.12 * fine)[..., None] - img) * (edge * speck)[..., None]
-        elif style == "none":  # a shaved head still shows a shadow
-            img = img * (1 - (cover * np.clip(0.10 + 0.05 * fine, 0, 1)))[..., None]
+        if shade := scalp.SHADE[style] if style in ("buzz", "none") else 0:  # wherever this skin shows past the smooth top, the two must match
+            az, u = dome.place(scalp._unit(P - scalp.CENTRE))
+            cover = scalp.grown(az, u) * (1 - wear._ear_zone(P.reshape(-1, 3), L).reshape(P.shape[:2])) * inside
+            speck = np.clip(shade + 0.35 * fine * shade * (1 - shade), 0, 1)
+            img = img + (rgb * (0.95 + 0.1 * fine)[..., None] - img) * (cover * speck)[..., None]
     if beard not in ("photo", "none"):
         on = inside & (P[..., 1] < L[1, 1] + 4) & (P[..., 1] > L[152, 1] - 7)
         there = spread(lambda x: beards.carry(np.asarray(x, float), L, beard))

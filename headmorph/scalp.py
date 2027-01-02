@@ -342,6 +342,15 @@ ROWS, COLS, SKIRT = 29, 72, 6
 _END = 1.5  # the lowest row's place in the texture
 
 
+# How much hair colour shows on the bare scalp of each style.
+SHADE = {"bald": 0.0, "none": 0.13, "buzz": 0.72, "borrow": 0.95}
+
+
+def grown(az, u, edge=1.0):
+    """0..1: does short hair grow here, on the smooth head? Down to `edge` above the face."""
+    return conform_step(0.01, -0.08, u - (1 - (1 - edge) * conform_step(np.radians(75), np.radians(45), np.abs(az))))
+
+
 def cap(dome: Dome, skin: Skin, colour, shade, size=512, gloss=0.35, face=None, edge=1.0, painted=None) -> Extra:
     """The dome as geometry, painted to carry on from the skin around it.
 
@@ -406,9 +415,7 @@ def cap(dome: Dome, skin: Skin, colour, shade, size=512, gloss=0.35, face=None, 
     calm = conform_step(0.05, 0.4, U)[..., None]  # the map is stretched at the crown
     img = img * (1 + (0.02 * fine + 0.012 * blotch)[..., None] * calm)
     if shade > 0:
-        soft = 0.05
-        ragged = 0.03 * blotch
-        cover = conform_step(soft * 0.2, -soft * 1.6, U + ragged * 0.4 - (1 - (1 - edge) * conform_step(np.radians(75), np.radians(45), np.abs((A - 0.5) * 2 * np.pi))))
+        cover = grown((A - 0.5) * 2 * np.pi, U + 0.012 * blotch, edge)
         speck = np.clip(shade + 0.35 * fine * shade * (1 - shade) * calm[..., 0], 0, 1)
         img = img + (np.asarray(colour, np.float32) * (0.95 + 0.1 * fine * calm[..., 0])[..., None] - img) * (cover * speck)[..., None]
     if painted is not None:

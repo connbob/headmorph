@@ -277,17 +277,13 @@ def make(face: fit.Face | None, photos: list[texture.Photo], st: Settings, size=
     return head
 
 
-# How much hair colour shows on the bare scalp of each style.
-_SHADE = {"bald": 0.0, "none": 0.13, "buzz": 0.72, "borrow": 0.95}
-
-
 def crown(dome, tex, P, inside, look, hair, painted, face):
     """The smooth top of the head, coloured from the finished face."""
     L = dome.L
     stray = scalp.hairness(tex[..., :3], P, inside, L, scalp.skin_tone(tex[..., :3], P, inside, L))
     brow = inside & (np.linalg.norm(P - L[151], axis=-1) < 1.2)
     gloss = float(np.median(tex[brow][:, 3])) if brow.any() else 0.35
-    return scalp.cap(dome, scalp.Skin(tex, P, inside, L, stray), hair, _SHADE[look], gloss=gloss, face=face, edge=0.84 if look == "borrow" else 1.0,
+    return scalp.cap(dome, scalp.Skin(tex, P, inside, L, stray), hair, scalp.SHADE[look], gloss=gloss, face=face, edge=0.84 if look == "borrow" else 1.0,
                      painted=painted, size=min(512, len(tex)))
 
 

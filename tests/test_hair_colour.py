@@ -69,3 +69,16 @@ def test_the_finished_face_only_changes_at_the_hair(key, kw):
         assert np.abs(top(a) - top(b)).mean() < 0.01
     else:
         assert np.abs(a.cmap.dst - b.cmap.dst).max() < 0.02 if a.cmap else b.cmap is None
+
+
+def test_a_buzz_cut_stops_at_one_hairline_on_the_skin_and_on_the_smooth_top():
+    from headmorph import texture
+
+    buzz, bald = (pipeline.make(None, [], pipeline.Settings(base="male_07", hair_style=s), size=256) for s in ("buzz", "bald"))
+    b = buzz.base
+    ids, bary = texture.uv_layout(b, b.face, 256)
+    P = texture.raster.interpolate(ids, bary, b.face.tris, buzz.pos)
+    _, u = buzz.warp.dome.place(scalp._unit(P - scalp.CENTRE))
+    change = np.abs(buzz.face_tex[..., :3] - bald.face_tex[..., :3]).max(-1)
+    assert change[(ids >= 0) & (u > 1.03)].max() < 0.02  # no hair painted below the line the cap stops at
+    assert np.median(change[(ids >= 0) & (u < 0.85)]) > 0.1
